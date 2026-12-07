@@ -105,4 +105,35 @@ class SniCalculatorsUnitTest {
         assertEquals("AMAN", steelRes.overallSniStatus)
         assertTrue(steelRes.rabItems.any { it.itemName.contains("Baja Profil") })
     }
+
+    @Test
+    fun architecturalCompliance_and_localFloorDesignProposals_areAutomated() {
+        val res = SniFullBuildingDesigner.design(
+            FullDesignInput(
+                projectName = "Rumah Tropis BGH",
+                landWidthM = 10.0,
+                landDepthM = 16.0,
+                maxKdbPercent = 60.0,
+                floors = 2,
+                floorHeightM = 3.5,
+                seismicZone = "KDS_D"
+            )
+        )
+        val arch = res.architecturalCompliance
+        assertEquals("AMAN", arch.overallArchitectureStatus)
+        assertTrue(arch.kdhPercent >= 15.0)
+        assertTrue(arch.providedOpeningSqm >= arch.minVentilationOpeningSqm)
+        assertTrue(arch.ottvWattPerSqm <= 35.0)
+        assertTrue(arch.recommendedRoomProgram.isNotEmpty())
+
+        val proposals = SniFullBuildingDesigner.proposeLocalArchitecturalDesigns(
+            floors = 2,
+            seismicZone = "KDS_D",
+            targetAreaSqm = 140.0,
+            location = "Bandung, Jawa Barat"
+        )
+        assertEquals(3, proposals.options.size)
+        assertTrue(proposals.detectedAreaSqm >= 100.0)
+        assertTrue(proposals.options.all { it.estimatedCostIdr > 0.0 && it.durationWeeks >= 10 })
+    }
 }

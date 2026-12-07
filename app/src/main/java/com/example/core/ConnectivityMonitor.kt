@@ -10,10 +10,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 class ConnectivityMonitor(context: Context) {
-    private val connectivityManager =
-        context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    private val connectivityManager: ConnectivityManager? =
+        runCatching {
+            context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        }.getOrNull()
 
-    private val _isOnline = MutableStateFlow(checkCurrentConnectivity())
+    private val _isOnline = MutableStateFlow(false)
     val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
 
     private val _manualOfflineMode = MutableStateFlow(false)
@@ -29,18 +31,26 @@ class ConnectivityMonitor(context: Context) {
         }
 
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-            _isOnline.value = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            _isOnline.value = runCatching {
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            }.getOrDefault(false)
         }
     }
 
     init {
-        try {
+        _isOnline.value = checkCurrentConnectivity()
+        runCatching {
+            val cm = connectivityManager ?: return@runCatching
             val request = NetworkRequest.Builder()
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .build()
-            connectivityManager.registerNetworkCallback(request, networkCallback)
-        } catch (_: Exception) {
-            _isOnline.value = checkCurrentConnectivity()
+            cm.registerNetworkCallback(request, networkCallback)
+        }
+    }
+
+    fun unregister() {
+        runCatching {
+            connectivityManager?.unregisterNetworkCallback(networkCallback)
         }
     }
 
@@ -51,8 +61,11 @@ class ConnectivityMonitor(context: Context) {
     fun isSyncAllowed(): Boolean = _isOnline.value && !_manualOfflineMode.value
 
     private fun checkCurrentConnectivity(): Boolean {
-        val network = connectivityManager.activeNetwork ?: return false
-        val caps = connectivityManager.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        return runCatching {
+            val cm = connectivityManager ?: return@runCatching false
+            val network = cm.activeNetwork ?: return@runCatching false
+            val caps = cm.getNetworkCapabilities(network) ?: return@runCatching false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.getOrDefault(false)
     }
 }

@@ -63,9 +63,9 @@ fun StandardsScreen() {
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Referensi Peraturan Bangunan Indonesia", style = MaterialTheme.typography.headlineSmall)
+                Text("Referensi Peraturan Sipil & Arsitektur Indonesia", style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    "Tersedia 100% Offline • SNI Struktural, Gempa, Pembebanan, Geoteknik, PBG/SLF & AHSP",
+                    "Tersedia 100% Offline • SNI Struktur Sipil (Beton, Baja, Gempa, Geoteknik) & SNI Arsitektur (Tata Ruang, Ventilasi, Pencahayaan, Evakuasi, BGH)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -77,7 +77,7 @@ fun StandardsScreen() {
                 value = query,
                 onValueChange = { query = it },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                placeholder = { Text("Cari SNI 2847, 1729, Gempa, PBG...") },
+                placeholder = { Text("Cari SNI 2847, 1729, Ventilasi, Cahaya, PBG...") },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()

@@ -92,7 +92,8 @@ import com.example.ui.theme.SafeGreen
 fun BlueprintCameraScreen(
     viewModel: MainViewModel,
     activeProject: ProjectEntity?,
-    floorDesigns: List<FloorDesignEntity>
+    floorDesigns: List<FloorDesignEntity>,
+    onOpenLive3D: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -709,6 +710,22 @@ fun BlueprintCameraScreen(
                                             Text("Tetap Proses AI Tanpa Upload Storage")
                                         }
                                     }
+                                    OutlinedButton(
+                                        onClick = {
+                                            viewModel.generateLocalSniFloorDesigns(
+                                                floors = floorsInput.toIntOrNull() ?: 2,
+                                                seismicZone = seismicZone,
+                                                targetAreaSqm = areaInput.toDoubleOrNull() ?: 160.0,
+                                                location = activeProject?.location ?: "Indonesia"
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("camera_offline_sni_design_button")
+                                    ) {
+                                        Text("Buat 3 Opsi Desain SNI (Mode Lokal)")
+                                    }
                                 }
                             }
                         }
@@ -728,7 +745,11 @@ fun BlueprintCameraScreen(
             items(floorDesigns, key = { it.id }) { option ->
                 FloorDesignOptionCard(
                     option = option,
-                    onSelect = { viewModel.selectFloorDesignOption(option) }
+                    onSelect = { viewModel.selectFloorDesignOption(option) },
+                    onSelectAndOpen3D = {
+                        viewModel.selectFloorDesignOption(option)
+                        onOpenLive3D()
+                    }
                 )
             }
         }

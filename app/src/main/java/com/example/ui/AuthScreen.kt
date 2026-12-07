@@ -127,7 +127,7 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return
     }
-    if (Firebase.auth.currentUser != null) {
+    if (runCatching { Firebase.auth.currentUser }.getOrNull() != null) {
         onAuthSuccess()
         return
     }
@@ -228,16 +228,17 @@ fun signOutUser(
 fun AuthScreen(onAuthSuccess: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) { runCatching { CredentialManager.create(context) }.getOrNull() }
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showFloatingLogin by remember { mutableStateOf(true) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(credentialManager) {
+        val cm = credentialManager ?: return@LaunchedEffect
         attemptAutoSignIn(
             context = context,
-            credentialManager = credentialManager,
+            credentialManager = cm,
             onAuthSuccess = onAuthSuccess,
             onUnauthenticated = {},
             scope = scope
@@ -494,11 +495,16 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
 
                             Button(
                                 onClick = {
+                                    val cm = credentialManager
+                                    if (cm == null) {
+                                        errorMessage = "Layanan Google Credential Manager tidak tersedia di perangkat ini."
+                                        return@Button
+                                    }
                                     errorMessage = null
                                     isLoading = true
                                     onGoogleSignInClicked(
                                         context = context,
-                                        credentialManager = credentialManager,
+                                        credentialManager = cm,
                                         onAuthSuccess = {
                                             isLoading = false
                                             onAuthSuccess()
@@ -562,7 +568,7 @@ fun FloatingAccountLoginDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) { runCatching { CredentialManager.create(context) }.getOrNull() }
 
     var isBusy by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
@@ -695,11 +701,16 @@ fun FloatingAccountLoginDialog(
 
                         Button(
                             onClick = {
+                                val cm = credentialManager
+                                if (cm == null) {
+                                    statusMessage = "Google Credential Manager tidak tersedia di perangkat ini."
+                                    return@Button
+                                }
                                 statusMessage = null
                                 isBusy = true
                                 onGoogleSignInClicked(
                                     context = context,
-                                    credentialManager = credentialManager,
+                                    credentialManager = cm,
                                     onAuthSuccess = {
                                         isBusy = false
                                         onAccountSwitched()
@@ -755,9 +766,16 @@ fun FloatingAccountLoginDialog(
 
                             OutlinedButton(
                                 onClick = {
+                                    val cm = credentialManager
+                                    if (cm == null) {
+                                        runCatching { Firebase.auth.signOut() }
+                                        onSignedOut()
+                                        onDismiss()
+                                        return@OutlinedButton
+                                    }
                                     isBusy = true
                                     signOutUser(
-                                        credentialManager = credentialManager,
+                                        credentialManager = cm,
                                         scope = scope,
                                         onSignOutComplete = {
                                             isBusy = false

@@ -91,8 +91,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         // STEP 1: Configure App Check with launch intent before setContent, ViewModels, or Firebase ops
-        configureAppCheck(this, intent)
-        DeadlineReminderScheduler.ensureChannel(this)
+        runCatching { configureAppCheck(this, intent) }
+        runCatching { DeadlineReminderScheduler.ensureChannel(this) }
 
         enableEdgeToEdge()
         setContent {
@@ -119,9 +119,34 @@ fun SipilNusaRoot(
     onToggleTheme: () -> Unit
 ) {
     val context = LocalContext.current
-    val hasFirebase = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
+    var recoveredCrashInfo by remember(context) {
+        mutableStateOf(SipilNusaApplication.consumeLastCrashMessage(context))
+    }
 
-    if (!hasFirebase) {
+    if (recoveredCrashInfo != null) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { recoveredCrashInfo = null },
+            title = { Text("Pemulihan Sesi SipilNusa") },
+            text = {
+                Text(
+                    "Sesi sebelumnya berhenti mendadak dan aplikasi telah dipulihkan otomatis ke mode aman.\n\nDetail: ${recoveredCrashInfo.orEmpty()}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { recoveredCrashInfo = null }) {
+                    Text("Lanjutkan")
+                }
+            }
+        )
+    }
+
+    val firebaseAuth = remember(context) {
+        val hasApp = runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
+        if (hasApp) runCatching { Firebase.auth }.getOrNull() else null
+    }
+
+    if (firebaseAuth == null) {
         SipilNusaMainShell(
             currentUser = null,
             themeMode = themeMode,
@@ -131,26 +156,26 @@ fun SipilNusaRoot(
         return
     }
 
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var currentUser by remember(firebaseAuth) { mutableStateOf(firebaseAuth.currentUser) }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(firebaseAuth) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
             currentUser = auth.currentUser
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+        firebaseAuth.addAuthStateListener(listener)
+        onDispose { firebaseAuth.removeAuthStateListener(listener) }
     }
 
     val user = currentUser
     if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+        AuthScreen(onAuthSuccess = { currentUser = firebaseAuth.currentUser })
     } else {
         key(user.uid) {
             SipilNusaMainShell(
                 currentUser = user,
                 themeMode = themeMode,
                 onToggleTheme = onToggleTheme,
-                onAuthChanged = { currentUser = Firebase.auth.currentUser }
+                onAuthChanged = { currentUser = firebaseAuth.currentUser }
             )
         }
     }

@@ -43,6 +43,9 @@ class CloudSyncRepository(
         } else null
     )
 
+    val isConfigured: Boolean
+        get() = db != null && auth != null
+
     private fun requireDb(): FirebaseFirestore =
         db ?: throw IllegalStateException("Firebase belum terkonfigurasi pada build ini; berjalan di mode offline lokal.")
 
@@ -110,6 +113,9 @@ class CloudSyncRepository(
         reminderEnabled: Boolean,
         activeDesignOption: String?
     ): Result<Unit> {
+        if (!isConfigured) {
+            return Result.failure(IllegalStateException("Mode offline lokal: Firebase belum terkonfigurasi."))
+        }
         var path = "users/${auth?.currentUser?.uid ?: "none"}/projects/$projectId"
         return try {
             val firestore = requireDb()
@@ -154,6 +160,9 @@ class CloudSyncRepository(
         }
 
     suspend fun deleteDocument(collection: String, docId: String): Result<Unit> {
+        if (!isConfigured) {
+            return Result.failure(IllegalStateException("Mode offline lokal: Firebase belum terkonfigurasi."))
+        }
         var path = "users/${auth?.currentUser?.uid ?: "none"}/$collection/$docId"
         return try {
             val firestore = requireDb()
@@ -176,6 +185,9 @@ class CloudSyncRepository(
         docId: String,
         payloadBuilder: (String) -> Map<String, Any>
     ): Result<Unit> {
+        if (!isConfigured) {
+            return Result.failure(IllegalStateException("Mode offline lokal: Firebase belum terkonfigurasi."))
+        }
         var path = "users/${auth?.currentUser?.uid ?: "none"}/$collection/$docId"
         return try {
             val firestore = requireDb()

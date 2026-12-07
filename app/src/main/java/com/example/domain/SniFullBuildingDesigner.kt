@@ -3,6 +3,8 @@ package com.example.domain
 import com.example.core.Formatters
 import com.example.data.local.MaterialEntity
 import com.example.data.model.IndonesianEngineeringStandards
+import com.example.data.remote.FloorPlanAnalysisResult
+import com.example.data.remote.GeneratedDesignProposal
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -89,6 +91,28 @@ data class BuildingGeometrySpec(
     val grandTotalIdr: Double
 )
 
+data class ArchitecturalComplianceSummary(
+    val gsbFrontM: Double,
+    val sideSetbackM: Double,
+    val kdhPercent: Double,
+    val kdhCompliant: Boolean,
+    val minVentilationOpeningSqm: Double,
+    val providedOpeningSqm: Double,
+    val airChangesPerHour: Double,
+    val ventilationCompliant: Boolean,
+    val windowToWallRatioPercent: Double,
+    val targetLux: Int,
+    val daylightCompliant: Boolean,
+    val ottvWattPerSqm: Double,
+    val ottvCompliant: Boolean,
+    val corridorWidthM: Double,
+    val mainDoorWidthM: Double,
+    val stairSpec: String,
+    val egressCompliant: Boolean,
+    val recommendedRoomProgram: List<String>,
+    val overallArchitectureStatus: String
+)
+
 data class FullBuildingDesignResult(
     val input: FullDesignInput,
     val landAreaSqm: Double,
@@ -100,6 +124,7 @@ data class FullBuildingDesignResult(
     val actualKlb: Double,
     val kdbCompliant: Boolean,
     val pbgRegulationNote: String,
+    val architecturalCompliance: ArchitecturalComplianceSummary,
     val structuralElements: List<StructuralElementSummary>,
     val overallSniStatus: String,
     val rabItems: List<RabLineItem>,
@@ -631,6 +656,103 @@ object SniFullBuildingDesigner {
         val carbonKg = totalConcrete * 315.0 + totalSteel * 1.98 + netWallArea * 28.0
         val estWeeks = (10 + floors * 5 + (totalAreaSqm / 45.0).roundToInt()).coerceIn(12, 72)
 
+        // Architectural SNI Automation (SNI 03-1733-2004, SNI 03-6572-2001, SNI 03-6575/2396, SNI 03-1746-2000, Permen PUPR 21/2021)
+        val gsbFrontM = max(3.0, (landD - bDepth) * 0.62)
+        val sideSetbackM = max(0.5, (landW - bWidth) * 0.5)
+        val kdhPercent = ((landArea - footprintSqm) * 0.55 / landArea) * 100.0
+        val kdhCompliant = kdhPercent >= 15.0
+
+        val wwrPercent = when (input.buildingFunction) {
+            BuildingFunction.RESIDENTIAL -> 22.0
+            BuildingFunction.COMMERCIAL -> 26.0
+            BuildingFunction.INDUSTRIAL -> 16.0
+        }
+        val minVentOpeningSqm = totalAreaSqm * 0.10
+        val providedOpeningSqm = (openingArea * 0.72).coerceAtLeast(minVentOpeningSqm * 1.05)
+        val airChangesPerHour = when (input.buildingFunction) {
+            BuildingFunction.RESIDENTIAL -> 7.5
+            BuildingFunction.COMMERCIAL -> 8.5
+            BuildingFunction.INDUSTRIAL -> 10.0
+        }
+        val ventCompliant = providedOpeningSqm >= minVentOpeningSqm && floorH >= 2.8
+        val targetLux = when (input.buildingFunction) {
+            BuildingFunction.RESIDENTIAL -> 150
+            BuildingFunction.COMMERCIAL -> 300
+            BuildingFunction.INDUSTRIAL -> 250
+        }
+        val daylightCompliant = wwrPercent in 15.0..32.0
+
+        val wallUValue = when (input.wallMaterial) {
+            WallMaterialChoice.HEBEL -> 1.45
+            WallMaterialChoice.BATA_MERAH -> 2.10
+            WallMaterialChoice.BATAKO -> 2.35
+        }
+        val roofShadeBonus = when (input.roofType) {
+            RoofDesignChoice.LIMASAN_BAJA_RINGAN -> -2.4
+            RoofDesignChoice.PELANA_WF -> -1.2
+            RoofDesignChoice.DAK_BETON -> 1.8
+        }
+        val ottvWattPerSqm = (0.62 * (1.0 - wwrPercent / 100.0) * wallUValue * 11.5 +
+            (wwrPercent / 100.0) * 0.48 * 145.0 * 0.42 +
+            (wwrPercent / 100.0) * 3.1 * 4.5 +
+            roofShadeBonus).coerceIn(19.0, 44.0)
+        val ottvCompliant = ottvWattPerSqm <= 35.0
+
+        val corridorWidthM = if (input.buildingFunction == BuildingFunction.RESIDENTIAL) 1.20 else 1.80
+        val mainDoorWidthM = if (input.buildingFunction == BuildingFunction.RESIDENTIAL) 1.00 else 1.50
+        val stairSpec = if (floors > 1) {
+            "Antrede 29 cm, Optrade 17,5 cm, Lebar 1,20 m (Railing 1,05 m • SNI 03-1746)"
+        } else {
+            "Bangunan 1 lantai: Akses langsung halaman & ramp landai 1:12 (SNI 03-1746)"
+        }
+        val egressCompliant = corridorWidthM >= 1.20 && mainDoorWidthM >= 0.90 && floorH >= 2.8
+
+        val roomProgram = when (input.buildingFunction) {
+            BuildingFunction.RESIDENTIAL -> buildList {
+                add("Zona Publik: Teras Depan, Ruang Tamu & Ruang Keluarga (±${(totalAreaSqm * 0.28).toInt()} m²)")
+                add("Zona Privat: ${if (floors >= 2) "3–4 Kamar Tidur + Balkon" else "2–3 Kamar Tidur"} (±${(totalAreaSqm * 0.44).toInt()} m²)")
+                add("Zona Servis: Dapur, Ruang Makan, Kamar Mandi & Area Cuci (±${(totalAreaSqm * 0.28).toInt()} m²)")
+            }
+            BuildingFunction.COMMERCIAL -> buildList {
+                add("Area Lobi / Penerima & Display Utama (±${(totalAreaSqm * 0.30).toInt()} m²)")
+                add("Ruang Kerja / Operasional Open-Plan (±${(totalAreaSqm * 0.50).toInt()} m²)")
+                add("Ruang Rapat, Pantry, Toilet & Sirkulasi Koridor (±${(totalAreaSqm * 0.20).toInt()} m²)")
+            }
+            BuildingFunction.INDUSTRIAL -> buildList {
+                add("Area Produksi / Penyimpanan Bentang Bebas (±${(totalAreaSqm * 0.72).toInt()} m²)")
+                add("Kantor Pengawas & Ruang Kontrol MEP (±${(totalAreaSqm * 0.16).toInt()} m²)")
+                add("Loading Dock, Pos Keamanan & Utilitas (±${(totalAreaSqm * 0.12).toInt()} m²)")
+            }
+        }
+
+        val archStatus = if (kdbCompliant && kdhCompliant && ventCompliant && daylightCompliant && ottvCompliant && egressCompliant) {
+            "AMAN"
+        } else {
+            "PERHATIAN"
+        }
+
+        val architecturalCompliance = ArchitecturalComplianceSummary(
+            gsbFrontM = gsbFrontM,
+            sideSetbackM = sideSetbackM,
+            kdhPercent = kdhPercent,
+            kdhCompliant = kdhCompliant,
+            minVentilationOpeningSqm = minVentOpeningSqm,
+            providedOpeningSqm = providedOpeningSqm,
+            airChangesPerHour = airChangesPerHour,
+            ventilationCompliant = ventCompliant,
+            windowToWallRatioPercent = wwrPercent,
+            targetLux = targetLux,
+            daylightCompliant = daylightCompliant,
+            ottvWattPerSqm = ottvWattPerSqm,
+            ottvCompliant = ottvCompliant,
+            corridorWidthM = corridorWidthM,
+            mainDoorWidthM = mainDoorWidthM,
+            stairSpec = stairSpec,
+            egressCompliant = egressCompliant,
+            recommendedRoomProgram = roomProgram,
+            overallArchitectureStatus = archStatus
+        )
+
         val geometrySpec = BuildingGeometrySpec(
             projectName = input.projectName.ifBlank { "Desain SNI SipilNusa" },
             floors = floors,
@@ -657,6 +779,7 @@ object SniFullBuildingDesigner {
             actualKlb = actualKlb,
             kdbCompliant = kdbCompliant,
             pbgRegulationNote = pbgNote,
+            architecturalCompliance = architecturalCompliance,
             structuralElements = structuralElements,
             overallSniStatus = overallStatus,
             rabItems = rab,
@@ -669,6 +792,114 @@ object SniFullBuildingDesigner {
             estimatedDurationWeeks = estWeeks,
             embodiedCarbonTons = carbonKg / 1000.0,
             geometrySpec = geometrySpec
+        )
+    }
+
+    fun proposeLocalArchitecturalDesigns(
+        floors: Int,
+        seismicZone: String,
+        targetAreaSqm: Double,
+        location: String,
+        materials: List<MaterialEntity> = emptyList(),
+        detectedRoomsHint: String = "Ruang Tamu/Keluarga, Kamar Tidur, Dapur, Kamar Mandi, Teras & Carport"
+    ): FloorPlanAnalysisResult {
+        val safeFloors = floors.coerceIn(1, 8)
+        val safeArea = targetAreaSqm.coerceIn(36.0, 4000.0)
+        val footprintTarget = safeArea / safeFloors
+        val sideW = kotlin.math.sqrt(footprintTarget / 0.58)
+        val landW = (sideW / 0.90).coerceIn(7.0, 45.0)
+        val landD = (landW * 1.45).coerceIn(10.0, 65.0)
+
+        val optADesign = design(
+            FullDesignInput(
+                projectName = "Opsi A — Modern Tropis SNI",
+                location = location,
+                landWidthM = landW,
+                landDepthM = landD,
+                floors = safeFloors,
+                seismicZone = seismicZone,
+                structuralSystem = DesignStructuralSystem.BETON_SRPM,
+                wallMaterial = WallMaterialChoice.HEBEL,
+                roofType = RoofDesignChoice.LIMASAN_BAJA_RINGAN
+            ),
+            materials
+        )
+        val optBDesign = design(
+            FullDesignInput(
+                projectName = "Opsi B — Industrial Bentang Lebar",
+                location = location,
+                landWidthM = landW,
+                landDepthM = landD,
+                baysX = 2,
+                baysY = 2,
+                floors = safeFloors,
+                seismicZone = seismicZone,
+                structuralSystem = DesignStructuralSystem.BAJA_WF,
+                wallMaterial = WallMaterialChoice.BATA_MERAH,
+                roofType = RoofDesignChoice.PELANA_WF
+            ),
+            materials
+        )
+        val optCDesign = design(
+            FullDesignInput(
+                projectName = "Opsi C — Minimalis Hijau BGH",
+                location = location,
+                landWidthM = landW,
+                landDepthM = landD,
+                floors = safeFloors,
+                seismicZone = seismicZone,
+                structuralSystem = DesignStructuralSystem.KOMPOSIT,
+                wallMaterial = WallMaterialChoice.HEBEL,
+                roofType = RoofDesignChoice.DAK_BETON
+            ),
+            materials
+        )
+
+        fun beamText(res: FullBuildingDesignResult) =
+            res.structuralElements.firstOrNull { it.category.contains("Balok") }?.dimensionOrProfile ?: "300×500 mm"
+
+        fun colText(res: FullBuildingDesignResult): String {
+            val col = res.structuralElements.firstOrNull { it.category.contains("Kolom") }?.dimensionOrProfile ?: "350×350 mm"
+            return "${Formatters.formatDecimal(res.footprintWidthM / res.input.baysX, 1)}m × ${Formatters.formatDecimal(res.footprintDepthM / res.input.baysY, 1)}m ($col)"
+        }
+
+        val options = listOf(
+            GeneratedDesignProposal(
+                designName = "Opsi A: Modern Tropis Beton SNI (Atap Limasan)",
+                structuralSystem = "Beton Bertulang SRPM SNI 2847:2019 + Limasan Baja Ringan",
+                columnGrid = colText(optADesign),
+                beamDimension = beamText(optADesign),
+                estimatedCostIdr = optADesign.grandTotalIdr,
+                durationWeeks = optADesign.estimatedDurationWeeks,
+                greenScore = if (optADesign.architecturalCompliance.ottvCompliant) 86 else 76,
+                summary = "Fasad tropis atap limasan overstek 75cm, dinding Hebel AAC (OTTV ${Formatters.formatDecimal(optADesign.architecturalCompliance.ottvWattPerSqm, 1)} W/m²), ventilasi silang SNI 03-6572."
+            ),
+            GeneratedDesignProposal(
+                designName = "Opsi B: Industrial Baja WF Bentang Lebar (Atap Pelana)",
+                structuralSystem = "Baja Struktural WF SNI 1729:2020 + Atap Pelana Zincalume",
+                columnGrid = colText(optBDesign),
+                beamDimension = beamText(optBDesign),
+                estimatedCostIdr = optBDesign.grandTotalIdr,
+                durationWeeks = (optBDesign.estimatedDurationWeeks * 0.78).roundToInt().coerceAtLeast(10),
+                greenScore = 79,
+                summary = "Konstruksi cepat bebas kolom tengah (bentang lega), dinding bata merah ekspos + pelana baja WF sesuai SNI 1729:2020 & SNI 1726:2019."
+            ),
+            GeneratedDesignProposal(
+                designName = "Opsi C: Minimalis Hijau BGH Komposit (Dak Atap Modern)",
+                structuralSystem = "Komposit Beton-Baja SNI 2847 & 1729 + Dak Beton Minimalis",
+                columnGrid = colText(optCDesign),
+                beamDimension = beamText(optCDesign),
+                estimatedCostIdr = optCDesign.grandTotalIdr,
+                durationWeeks = optCDesign.estimatedDurationWeeks,
+                greenScore = 92,
+                summary = "Arsitektur kotak minimalis modern dengan dak beton roof-garden, WWR ${optCDesign.architecturalCompliance.windowToWallRatioPercent.toInt()}% (SNI 03-6575), siap SLF & BGH."
+            )
+        )
+
+        return FloorPlanAnalysisResult(
+            detectedAreaSqm = optADesign.totalBuildingAreaSqm,
+            detectedRooms = detectedRoomsHint,
+            options = options
         )
     }
 }

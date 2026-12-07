@@ -35,6 +35,8 @@ class SipilRepository(
     fun observeTransactions(userId: String): Flow<List<TransactionEntity>> = dao.observeTransactions(userId)
     fun observeFloorDesigns(userId: String): Flow<List<FloorDesignEntity>> = dao.observeFloorDesigns(userId)
 
+    private fun canCloudSync(): Boolean = cloud.isConfigured && connectivity.isSyncAllowed()
+
     fun observeCloudProjects(userId: String) = cloud.observeProjects(userId)
     fun observeCloudCalculations(userId: String) = cloud.observeCalculations(userId)
     fun observeCloudMaterials(userId: String) = cloud.observeMaterials(userId)
@@ -72,7 +74,7 @@ class SipilRepository(
             )
         }
         dao.upsertMaterials(seeded)
-        if (connectivity.isSyncAllowed()) {
+        if (canCloudSync()) {
             seeded.forEach { entity ->
                 val res = cloud.upsertMaterial(entity.toRemote())
                 if (res.isSuccess) {
@@ -89,7 +91,7 @@ class SipilRepository(
             updatedAtMs = System.currentTimeMillis()
         )
         dao.upsertProject(pending)
-        if (!connectivity.isSyncAllowed()) return Result.success(Unit)
+        if (!canCloudSync()) return Result.success(Unit)
         val cloudRes = cloud.upsertProject(pending.toRemote())
         if (cloudRes.isSuccess) {
             dao.upsertProject(pending.copy(syncStatus = "SYNCED"))
@@ -99,7 +101,7 @@ class SipilRepository(
 
     suspend fun deleteProject(userId: String, projectId: String): Result<Unit> {
         dao.deleteProject(projectId, userId)
-        if (!connectivity.isSyncAllowed()) return Result.success(Unit)
+        if (!canCloudSync()) return Result.success(Unit)
         return cloud.deleteDocument("projects", projectId)
     }
 
@@ -110,7 +112,7 @@ class SipilRepository(
             updatedAtMs = System.currentTimeMillis()
         )
         dao.upsertCalculation(pending)
-        if (!connectivity.isSyncAllowed()) return Result.success(Unit)
+        if (!canCloudSync()) return Result.success(Unit)
         val cloudRes = cloud.upsertCalculation(pending.toRemote())
         if (cloudRes.isSuccess) {
             dao.upsertCalculation(pending.copy(syncStatus = "SYNCED"))
@@ -120,7 +122,7 @@ class SipilRepository(
 
     suspend fun deleteCalculation(userId: String, calcId: String): Result<Unit> {
         dao.deleteCalculation(calcId, userId)
-        if (!connectivity.isSyncAllowed()) return Result.success(Unit)
+        if (!canCloudSync()) return Result.success(Unit)
         return cloud.deleteDocument("calculations", calcId)
     }
 
@@ -131,7 +133,7 @@ class SipilRepository(
             updatedAtMs = System.currentTimeMillis()
         )
         dao.upsertMaterial(pending)
-        if (!connectivity.isSyncAllowed()) return Result.success(Unit)
+        if (!canCloudSync()) return Result.success(Unit)
         val cloudRes = cloud.upsertMaterial(pending.toRemote())
         if (cloudRes.isSuccess) {
             dao.upsertMaterial(pending.copy(syncStatus = "SYNCED"))
@@ -149,7 +151,7 @@ class SipilRepository(
         val now = System.currentTimeMillis()
         val updated = materials.map { it.copy(syncStatus = "PENDING", updatedAtMs = now) }
         dao.upsertMaterials(updated)
-        if (!connectivity.isSyncAllowed()) return Result.success(Unit)
+        if (!canCloudSync()) return Result.success(Unit)
         var lastError: Throwable? = null
         updated.forEach { entity ->
             val res = cloud.upsertMaterial(entity.toRemote())
@@ -170,7 +172,7 @@ class SipilRepository(
             updatedAtMs = System.currentTimeMillis()
         )
         dao.upsertTransaction(pending)
-        if (!connectivity.isSyncAllowed()) return Result.success(Unit)
+        if (!canCloudSync()) return Result.success(Unit)
         val cloudRes = cloud.upsertTransaction(pending.toRemote())
         if (cloudRes.isSuccess) {
             dao.upsertTransaction(pending.copy(syncStatus = "SYNCED"))
@@ -180,7 +182,7 @@ class SipilRepository(
 
     suspend fun deleteTransaction(userId: String, txId: String): Result<Unit> {
         dao.deleteTransaction(txId, userId)
-        if (!connectivity.isSyncAllowed()) return Result.success(Unit)
+        if (!canCloudSync()) return Result.success(Unit)
         return cloud.deleteDocument("transactions", txId)
     }
 
@@ -194,7 +196,7 @@ class SipilRepository(
             )
         }
         dao.upsertFloorDesigns(pending)
-        if (!connectivity.isSyncAllowed()) return Result.success(Unit)
+        if (!canCloudSync()) return Result.success(Unit)
         var lastError: Throwable? = null
         pending.forEach { d ->
             val res = cloud.upsertFloorDesign(d.toRemote())
@@ -312,6 +314,9 @@ class SipilRepository(
     }
 
     suspend fun pushAllPendingToCloud(userId: String): Result<Int> {
+        if (!cloud.isConfigured) {
+            return Result.success(0)
+        }
         if (!connectivity.isSyncAllowed()) {
             return Result.failure(IllegalStateException("Mode Offline aktif atau tidak ada koneksi internet."))
         }

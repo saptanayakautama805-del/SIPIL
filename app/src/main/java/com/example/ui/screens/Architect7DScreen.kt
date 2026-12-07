@@ -127,12 +127,53 @@ fun Architect7DScreen(
                 viewModel = viewModel,
                 activeProject = activeProject,
                 floorDesigns = floorDesigns,
-                onOpenCameraScanner = { onSelectTab(4) }
+                onOpenCameraScanner = { onSelectTab(4) },
+                onOpenLive3D = { onSelectTab(1) }
             )
             3 -> Bim7DSimulationTab(viewModel, activeProject)
-            else -> BlueprintCameraScreen(viewModel, activeProject, floorDesigns)
+            else -> BlueprintCameraScreen(
+                viewModel = viewModel,
+                activeProject = activeProject,
+                floorDesigns = floorDesigns,
+                onOpenLive3D = { onSelectTab(1) }
+            )
         }
     }
+}
+
+private fun decodeSampledGalleryBitmap(
+    context: android.content.Context,
+    uri: Uri,
+    maxDim: Int = 1600
+): Bitmap? {
+    return runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val src = ImageDecoder.createSource(context.contentResolver, uri)
+            ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+                decoder.isMutableRequired = true
+                val w = info.size.width
+                val h = info.size.height
+                if (w > maxDim || h > maxDim) {
+                    val ratio = minOf(maxDim.toFloat() / w, maxDim.toFloat() / h)
+                    decoder.setTargetSize(
+                        (w * ratio).toInt().coerceAtLeast(1),
+                        (h * ratio).toInt().coerceAtLeast(1)
+                    )
+                }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val raw = MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
+            val w = raw.width
+            val h = raw.height
+            if (w > maxDim || h > maxDim) {
+                val ratio = minOf(maxDim.toFloat() / w, maxDim.toFloat() / h)
+                Bitmap.createScaledBitmap(raw, (w * ratio).toInt().coerceAtLeast(1), (h * ratio).toInt().coerceAtLeast(1), true)
+            } else {
+                raw
+            }
+        }
+    }.getOrNull()
 }
 
 @Composable
@@ -140,7 +181,8 @@ private fun FloorPlanDesignTab(
     viewModel: MainViewModel,
     activeProject: ProjectEntity?,
     floorDesigns: List<FloorDesignEntity>,
-    onOpenCameraScanner: () -> Unit
+    onOpenCameraScanner: () -> Unit,
+    onOpenLive3D: () -> Unit
 ) {
     val context = LocalContext.current
     val aiState by viewModel.floorPlanAiState.collectAsStateWithLifecycle()
@@ -160,20 +202,7 @@ private fun FloorPlanDesignTab(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            val bmp = try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    val src = ImageDecoder.createSource(context.contentResolver, uri)
-                    ImageDecoder.decodeBitmap(src) { decoder, _, _ ->
-                        decoder.isMutableRequired = true
-                    }
-                } else {
-                    @Suppress("DEPRECATION")
-                    MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
-                }
-            } catch (_: Exception) {
-                null
-            }
-            selectedBitmap = bmp
+            selectedBitmap = decodeSampledGalleryBitmap(context, uri)
         }
     }
 
@@ -308,17 +337,49 @@ private fun FloorPlanDesignTab(
                         }
                     }
 
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.generateLocalSniFloorDesigns(
+                                floors = floorsInput.toIntOrNull() ?: 2,
+                                seismicZone = seismicZone,
+                                targetAreaSqm = areaInput.toDoubleOrNull() ?: 160.0,
+                                location = activeProject?.location ?: "Indonesia"
+                            )
+                        },
+                        enabled = aiState !is AiUiState.Loading,
+                        modifier = Modifier.fillMaxWidth().testTag("local_sni_floorplan_designs_button")
+                    ) {
+                        Text("Rancang 3 Pilihan Rumah SNI (Mode Lokal / Offline)")
+                    }
+
                     if (aiState is AiUiState.Error) {
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer,
                             shape = MaterialTheme.shapes.small
                         ) {
-                            Text(
-                                text = (aiState as AiUiState.Error).message,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(10.dp)
-                            )
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = (aiState as AiUiState.Error).message,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.generateLocalSniFloorDesigns(
+                                            floors = floorsInput.toIntOrNull() ?: 2,
+                                            seismicZone = seismicZone,
+                                            targetAreaSqm = areaInput.toDoubleOrNull() ?: 160.0,
+                                            location = activeProject?.location ?: "Indonesia"
+                                        )
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Tetap Buat 3 Opsi Rumah SNI (Mode Lokal)")
+                                }
+                            }
                         }
                     }
 
@@ -342,15 +403,32 @@ private fun FloorPlanDesignTab(
 
         if (floorDesigns.isNotEmpty()) {
             item {
-                Text(
-                    "Pilihan Desain Struktur & Arsitektur (Pilih Salah Satu)",
-                    style = MaterialTheme.typography.titleMedium
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Pilihan Desain dari Denah → 3D Live",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = onOpenLive3D,
+                        modifier = Modifier.testTag("open_live3d_from_floorplan_header")
+                    ) {
+                        Text("Buka 3D Live →")
+                    }
+                }
             }
             items(floorDesigns, key = { it.id }) { option ->
                 FloorDesignOptionCard(
                     option = option,
-                    onSelect = { viewModel.selectFloorDesignOption(option) }
+                    onSelect = { viewModel.selectFloorDesignOption(option) },
+                    onSelectAndOpen3D = {
+                        viewModel.selectFloorDesignOption(option)
+                        onOpenLive3D()
+                    }
                 )
             }
         }
@@ -360,7 +438,8 @@ private fun FloorPlanDesignTab(
 @Composable
 internal fun FloorDesignOptionCard(
     option: FloorDesignEntity,
-    onSelect: () -> Unit
+    onSelect: () -> Unit,
+    onSelectAndOpen3D: (() -> Unit)? = null
 ) {
     val borderColor = if (option.selected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline
     Card(
@@ -421,12 +500,25 @@ internal fun FloorDesignOptionCard(
                 }
             }
 
-            Button(
-                onClick = onSelect,
-                enabled = !option.selected,
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(if (option.selected) "Desain Sedang Digunakan" else "Pilih Desain Ini")
+                OutlinedButton(
+                    onClick = onSelect,
+                    enabled = !option.selected,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (option.selected) "Terpilih" else "Pilih Desain")
+                }
+                if (onSelectAndOpen3D != null) {
+                    Button(
+                        onClick = onSelectAndOpen3D,
+                        modifier = Modifier.weight(1f).testTag("open_3d_live_${option.id}")
+                    ) {
+                        Text("Lihat Rumah 3D Live")
+                    }
+                }
             }
         }
     }

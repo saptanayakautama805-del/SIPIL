@@ -185,6 +185,96 @@ object IndonesianEngineeringStandards {
                 "Total RAB = ∑(Volume Pekerjaan × HSP) + PPN 11%"
             ),
             complianceNotes = "Harga satuan dasar material wajib disesuaikan dengan Indeks Kemahalan Konstruksi (IKK) kabupaten/kota lokasi proyek."
+        ),
+        SniRegulation(
+            code = "SNI 03-1733-2004",
+            title = "Tata Cara Perencanaan Lingkungan Perumahan & Tata Ruang Arsitektur",
+            category = "Arsitektur & Tata Ruang",
+            year = 2004,
+            summary = "Pedoman zonasi ruang hunian, koefisien dasar bangunan (KDB), sempadan bangunan (GSB), luasan ruang minimum per jiwa, dan kelengkapan prasarana lingkungan.",
+            keyParameters = listOf(
+                "Kebutuhan luas lantai hunian minimal" to "9,0 m² / jiwa (standar minimal sehat)",
+                "Garis Sempadan Bangunan (GSB)" to "≥ 0,5 × lebar ROW jalan di depan persil",
+                "Lebar jalan lingkungan hunian" to "Minimal 3,5 m – 6,0 m (akses pemadam)",
+                "Tinggi bersih langit-langit ruang" to "Minimal 2,80 m (ideal tropis 3,20 – 3,60 m)"
+            ),
+            formulas = listOf(
+                "GSB Minimum = 0,5 × Lebar Daerah Milik Jalan (DMJ)",
+                "KDH (%) = (Luas Terbuka Hijau Resapan / Luas Lahan) × 100% ≥ 15%"
+            ),
+            complianceNotes = "Denah arsitektur wajib memisahkan zona publik, privat, dan servis dengan orientasi bukaan utara-selatan untuk meminimalkan panas radiasi matahari."
+        ),
+        SniRegulation(
+            code = "SNI 03-6572-2001",
+            title = "Tata Cara Perancangan Sistem Ventilasi & Pengkondisian Udara Bangunan Gedung",
+            category = "Arsitektur Termal & Udara",
+            year = 2001,
+            summary = "Mengatur luasan minimum bukaan ventilasi alami silang (cross ventilation) dan laju pertukaran udara (ACH) demi kenyamanan termal tropis lembap.",
+            keyParameters = listOf(
+                "Luas bukaan ventilasi alami ruang" to "Minimal 10% dari luas lantai ruangan",
+                "Laju pertukaran udara hunian/kantor" to "6 – 10 ACH (Air Changes per Hour)",
+                "Temperatur nyaman tropis Indonesia" to "24°C – 27°C dengan RH 50% – 70%",
+                "Jarak efektif ventilasi silang alami" to "Maksimal 5 × tinggi bersih langit-langit"
+            ),
+            formulas = listOf(
+                "Luas Bukaan Ventilasi Minimal = 0,10 × Luas Lantai Ruang",
+                "Debit Aliran Udara: Q = Cd · A · v (m³/detik)"
+            ),
+            complianceNotes = "Letakkan jendela/bouvenlight pada dua sisi berhadapan agar tercipta cross-ventilation alami dan mengurangi beban pendinginan AC."
+        ),
+        SniRegulation(
+            code = "SNI 03-6575 / 2396:2001",
+            title = "Tata Cara Perancangan Sistem Pencahayaan Alami & Buatan pada Bangunan Gedung",
+            category = "Arsitektur Pencahayaan",
+            year = 2001,
+            summary = "Menetapkan rasio jendela terhadap dinding (WWR), faktor pencahayaan alami siang hari (FLSH), dan tingkat iluminasi buatan (lux) sesuai fungsi ruang.",
+            keyParameters = listOf(
+                "Window-to-Wall Ratio (WWR) tropis" to "15% – 30% fasad (dengan overhang ≥ 0,8 m)",
+                "Iluminasi ruang tamu & keluarga" to "120 – 150 lux",
+                "Iluminasi ruang kerja / belajar / kantor" to "250 – 350 lux",
+                "Faktor Langit Siang Hari (FLSH)" to "≥ 0,35% pada titik ukur 1/3 kedalaman ruang"
+            ),
+            formulas = listOf(
+                "WWR (%) = (Total Luas Kaca Jendela / Luas Dinding Fasad) × 100%",
+                "Jumlah Titik Lampu: N = (E × A) / (Φ × LLF × CU)"
+            ),
+            complianceNotes = "Fasad barat dan timur wajib dilengkapi sirip peneduh (sun shading) atau overstek atap minimal 75 cm."
+        ),
+        SniRegulation(
+            code = "SNI 03-1746-2000",
+            title = "Sarana Jalan Ke Luar untuk Penyelamatan Bahaya Kebakaran & Sirkulasi Arsitektur",
+            category = "Arsitektur Keselamatan",
+            year = 2000,
+            summary = "Standar ergonomi dan keselamatan jalur evakuasi, ukuran pintu, lebar koridor, kemiringan ramp, dan geometri anak tangga antar lantai.",
+            keyParameters = listOf(
+                "Lebar bersih pintu keluar utama" to "Minimal 0,90 m (tinggi minimal 2,10 m)",
+                "Lebar koridor sirkulasi utama" to "Minimal 1,20 m (komersial ≥ 1,80 m)",
+                "Dimensi tangga nyaman & aman" to "Antrede ≥ 28 cm, Optrade ≤ 19 cm",
+                "Tinggi railing pengaman balkon/tangga" to "Minimal 1,05 m – 1,10 m"
+            ),
+            formulas = listOf(
+                "Rumus Kenyamanan Tangga Blondel: 2 × Optrade + Antrede = 60 – 65 cm",
+                "Jarak tempuh evakuasi maks (bangunan bersprinkler): 45 m"
+            ),
+            complianceNotes = "Arah bukaan pintu keluar pada bangunan publik/komersial wajib membuka ke arah jalur evakuasi (keluar)."
+        ),
+        SniRegulation(
+            code = "Permen PUPR 21/2021 & SNI 6389",
+            title = "Penilaian Kinerja Bangunan Gedung Hijau (BGH) & Nilai OTTV Selubung Bangunan",
+            category = "Arsitektur Hijau (BGH)",
+            year = 2021,
+            summary = "Mengatur standar efisiensi energi selubung bangunan (OTTV), konservasi air hujan, pemilihan material rendah karbon, dan ruang terbuka hijau.",
+            keyParameters = listOf(
+                "Batas OTTV (Overall Thermal Transfer Value)" to "Maksimal 35 W/m² pada selubung fasad",
+                "Koefisien Daerah Hijau (KDH) minimal" to "≥ 15% – 20% lahan (sumur resapan/biopori)",
+                "Efisiensi konsumsi energi listrik" to "Penghematan minimal 20% dari baseline",
+                "Nilai U dinding bata ringan AAC 10cm" to "≈ 1,45 W/m²K (lebih sejuk vs bata biasa)"
+            ),
+            formulas = listOf(
+                "OTTV = α[(1−WWR)·Uw·TDek] + (SC·WWR·SF) + (WWR·Uf·ΔT) ≤ 35 W/m²",
+                "Volume Sumur Resapan Minimal ≈ 0,04 × Luas Atap (m³)"
+            ),
+            complianceNotes = "Penggunaan bata ringan AAC, cat refleksi surya, dan overstek atap limasan membantu menjaga OTTV di bawah 35 W/m²."
         )
     )
 

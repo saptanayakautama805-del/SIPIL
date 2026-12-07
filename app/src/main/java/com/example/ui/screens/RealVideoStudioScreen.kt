@@ -1,10 +1,13 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,13 +24,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
@@ -37,6 +45,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -50,6 +59,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,20 +67,130 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.Formatters
 import com.example.domain.AtmospherePreset
+import com.example.domain.BuildingGeometrySpec
 import com.example.domain.CameraPathMode
 import com.example.domain.LumionSceneRenderer
 import com.example.export.ReportExporter
 import com.example.ui.AiUiState
 import com.example.ui.MainViewModel
 import com.example.ui.VideoExportUiState
-import kotlinx.coroutines.delay
+import com.example.ui.theme.ChampagneGold
+
+@Composable
+fun InteractiveLive3DHouseViewport(
+    spec: BuildingGeometrySpec,
+    atmosphere: AtmospherePreset,
+    cameraMode: CameraPathMode,
+    cameraProgress: Float,
+    manualOrbitDeg: Float,
+    manualPitchDeg: Float,
+    zoomScale: Float,
+    sunAzimuthDeg: Float,
+    onDragOrbitAndPitch: (deltaOrbitDeg: Float, deltaPitchDeg: Float) -> Unit,
+    onZoomChange: (Float) -> Unit,
+    onResetCamera: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(16f / 9f)
+            .clip(RoundedCornerShape(14.dp))
+            .border(1.5.dp, ChampagneGold.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+            .pointerInput(Unit) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    onDragOrbitAndPitch(dragAmount.x * 0.35f, dragAmount.y * 0.16f)
+                }
+            }
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawIntoCanvas { canvas ->
+                LumionSceneRenderer.drawRealArchitecturalFrame(
+                    canvas = canvas.nativeCanvas,
+                    width = size.width,
+                    height = size.height,
+                    spec = spec,
+                    cameraProgress = cameraProgress,
+                    manualOrbitDeg = manualOrbitDeg,
+                    sunAzimuthDeg = sunAzimuthDeg,
+                    atmosphere = atmosphere,
+                    cameraMode = cameraMode,
+                    showWatermark = true,
+                    manualPitchDeg = manualPitchDeg,
+                    zoomScale = zoomScale
+                )
+            }
+        }
+
+        // Gesture Hint Pill
+        Surface(
+            color = Color(0xA8090E17),
+            shape = RoundedCornerShape(50),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(Icons.Default.TouchApp, contentDescription = null, tint = ChampagneGold, modifier = Modifier.size(13.dp))
+                Text(
+                    text = "Geser untuk Orbit 360° & Tilt",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White
+                )
+            }
+        }
+
+        // Quick Zoom & Reset Overlay Controls
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            IconButton(
+                onClick = { onZoomChange((zoomScale + 0.18f).coerceAtMost(1.85f)) },
+                modifier = Modifier
+                    .size(34.dp)
+                    .background(Color(0xA8090E17), CircleShape)
+                    .testTag("zoom_in_3d_button")
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "Perbesar 3D", tint = Color.White, modifier = Modifier.size(18.dp))
+            }
+            IconButton(
+                onClick = { onZoomChange((zoomScale - 0.18f).coerceAtLeast(0.65f)) },
+                modifier = Modifier
+                    .size(34.dp)
+                    .background(Color(0xA8090E17), CircleShape)
+                    .testTag("zoom_out_3d_button")
+            ) {
+                Icon(Icons.Default.Remove, contentDescription = "Perkecil 3D", tint = Color.White, modifier = Modifier.size(18.dp))
+            }
+            IconButton(
+                onClick = onResetCamera,
+                modifier = Modifier
+                    .size(34.dp)
+                    .background(Color(0xA8090E17), CircleShape)
+                    .testTag("reset_camera_3d_button")
+            ) {
+                Icon(Icons.Default.CenterFocusStrong, contentDescription = "Reset Kamera 3D", tint = ChampagneGold, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
 
 @Composable
 fun RealVideoStudioScreen(
@@ -79,10 +199,11 @@ fun RealVideoStudioScreen(
     val context = LocalContext.current
     val designResult by viewModel.fullDesignResult.collectAsStateWithLifecycle()
     val activeProject by viewModel.activeProject.collectAsStateWithLifecycle()
+    val floorDesigns by viewModel.floorDesigns.collectAsStateWithLifecycle()
     val photoRenderState by viewModel.photorealisticRenderState.collectAsStateWithLifecycle()
     val videoExportState by viewModel.videoExportState.collectAsStateWithLifecycle()
 
-    val spec = remember(designResult, activeProject) {
+    val spec = remember(designResult, activeProject, floorDesigns) {
         viewModel.activeGeometrySpec()
     }
 
@@ -91,12 +212,22 @@ fun RealVideoStudioScreen(
     var isPlayingWalkthrough by remember { mutableStateOf(true) }
     var cameraProgress by remember { mutableFloatStateOf(0.12f) }
     var manualOrbitDeg by remember { mutableFloatStateOf(28f) }
+    var manualPitchDeg by remember { mutableFloatStateOf(4f) }
+    var zoomScale by remember { mutableFloatStateOf(1.0f) }
     var sunAzimuthDeg by remember { mutableFloatStateOf(42f) }
 
+    // Vsync-locked native 60-120fps frame loop for ultra-smooth 3D walkthrough
     LaunchedEffect(isPlayingWalkthrough) {
+        if (!isPlayingWalkthrough) return@LaunchedEffect
+        var lastFrameNanos = 0L
         while (isPlayingWalkthrough) {
-            delay(33L) // ~30fps real-time walkthrough viewport
-            cameraProgress = (cameraProgress + 0.0045f) % 1f
+            withFrameNanos { frameNanos ->
+                if (lastFrameNanos != 0L) {
+                    val dtSec = ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.06f)
+                    cameraProgress = (cameraProgress + dtSec * 0.085f) % 1f
+                }
+                lastFrameNanos = frameNanos
+            }
         }
     }
 
@@ -105,7 +236,7 @@ fun RealVideoStudioScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Live Real-Time Lumion-Style 3D Viewport
+        // 1. Live Real-Time Lumion-Style 3D Viewport (Vsync 60-120fps + Touch Orbit/Pitch/Zoom)
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -115,19 +246,20 @@ fun RealVideoStudioScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Studio Video Real 3D (Lumion Engine)", style = MaterialTheme.typography.titleLarge)
+                            Text("3D Live Arsitektur Real-Time", style = MaterialTheme.typography.titleLarge)
                             Text(
-                                "${spec.projectName} • ${spec.floors} Lt • ${spec.structuralSystem.label}",
+                                "${spec.projectName} • ${spec.floors} Lt (${spec.widthM.toInt()}×${spec.depthM.toInt()}m) • ${spec.roofType.label.substringBefore(" +")}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Surface(
                             color = MaterialTheme.colorScheme.tertiaryContainer,
-                            shape = RoundedCornerShape(8.dp)
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.45f))
                         ) {
                             Text(
-                                text = "REAL-TIME 3D",
+                                text = "60-120 FPS",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -136,30 +268,52 @@ fun RealVideoStudioScreen(
                         }
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(16f / 9f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
-                    ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            drawIntoCanvas { canvas ->
-                                LumionSceneRenderer.drawRealArchitecturalFrame(
-                                    canvas = canvas.nativeCanvas,
-                                    width = size.width,
-                                    height = size.height,
-                                    spec = spec,
-                                    cameraProgress = cameraProgress,
-                                    manualOrbitDeg = manualOrbitDeg,
-                                    sunAzimuthDeg = sunAzimuthDeg,
-                                    atmosphere = atmosphere,
-                                    cameraMode = cameraMode,
-                                    showWatermark = true
-                                )
+                    // Quick Switcher when user generated 3 design choices from floor plan
+                    if (floorDesigns.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Ganti Cepat Pilihan Desain dari Denah:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(floorDesigns, key = { it.id }) { option ->
+                                    FilterChip(
+                                        selected = option.selected,
+                                        onClick = { viewModel.selectFloorDesignOption(option) },
+                                        label = {
+                                            Text(
+                                                "${option.designName.substringBefore(":")} • ${Formatters.formatCompactIdr(option.estimatedCostIdr)}",
+                                                maxLines = 1
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("live3d_design_switch_${option.id}")
+                                    )
+                                }
                             }
                         }
                     }
+
+                    InteractiveLive3DHouseViewport(
+                        spec = spec,
+                        atmosphere = atmosphere,
+                        cameraMode = cameraMode,
+                        cameraProgress = cameraProgress,
+                        manualOrbitDeg = manualOrbitDeg,
+                        manualPitchDeg = manualPitchDeg,
+                        zoomScale = zoomScale,
+                        sunAzimuthDeg = sunAzimuthDeg,
+                        onDragOrbitAndPitch = { dOrbit, dPitch ->
+                            manualOrbitDeg = ((manualOrbitDeg + dOrbit + 540f) % 360f) - 180f
+                            manualPitchDeg = (manualPitchDeg + dPitch).coerceIn(-16f, 40f)
+                        },
+                        onZoomChange = { zoomScale = it },
+                        onResetCamera = {
+                            manualOrbitDeg = 28f
+                            manualPitchDeg = 4f
+                            zoomScale = 1.0f
+                        }
+                    )
 
                     // Playback & Timeline Scrubber
                     Row(
@@ -216,11 +370,11 @@ fun RealVideoStudioScreen(
                         }
                     }
 
-                    // Sun & Manual Orbit Sliders
+                    // Sun & Camera Angle Sliders
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.WbSunny, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
                         Spacer(Modifier.width(6.dp))
-                        Text("Sudut Matahari: ${sunAzimuthDeg.toInt()}°", style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(140.dp))
+                        Text("Matahari: ${sunAzimuthDeg.toInt()}°", style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(120.dp))
                         Slider(
                             value = sunAzimuthDeg,
                             onValueChange = { sunAzimuthDeg = it },
@@ -230,11 +384,11 @@ fun RealVideoStudioScreen(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Offset Sudut Kamera: ${manualOrbitDeg.toInt()}°", style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(162.dp))
+                        Text("Elevasi Tilt: ${manualPitchDeg.toInt()}°", style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(126.dp))
                         Slider(
-                            value = manualOrbitDeg,
-                            onValueChange = { manualOrbitDeg = it },
-                            valueRange = -180f..180f,
+                            value = manualPitchDeg,
+                            onValueChange = { manualPitchDeg = it },
+                            valueRange = -16f..40f,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -305,7 +459,11 @@ fun RealVideoStudioScreen(
                                                     setDataAndType(vst.videoUri, "video/mp4")
                                                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                                                 }
-                                                context.startActivity(Intent.createChooser(viewIntent, "Putar Video Walkthrough"))
+                                                runCatching {
+                                                    context.startActivity(Intent.createChooser(viewIntent, "Putar Video Walkthrough"))
+                                                }.onFailure {
+                                                    Toast.makeText(context, "Tidak ada pemutar video tersedia.", Toast.LENGTH_SHORT).show()
+                                                }
                                             },
                                             modifier = Modifier.weight(1f)
                                         ) {

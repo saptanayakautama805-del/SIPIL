@@ -1,6 +1,7 @@
 package com.example.data.remote
 
 import android.graphics.Bitmap
+import com.google.firebase.FirebaseApp
 import com.google.firebase.Firebase
 import com.google.firebase.storage.StorageMetadata
 import com.google.firebase.storage.storage
@@ -23,6 +24,9 @@ class BlueprintStorageRepository {
         bitmap: Bitmap,
         onProgress: (Float) -> Unit
     ): UploadBlueprintResult {
+        check(runCatching { FirebaseApp.getInstance() }.isSuccess) {
+            "Firebase Storage belum aktif pada APK tanpa google-services.json."
+        }
         val jpegBytes = withContext(Dispatchers.IO) {
             compressBlueprintJpeg(bitmap)
         }

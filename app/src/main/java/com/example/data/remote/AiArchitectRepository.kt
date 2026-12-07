@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.domain.AtmospherePreset
 import com.example.domain.BuildingGeometrySpec
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.AspectRatio
@@ -63,6 +64,14 @@ class AiArchitectRepository {
             "unavailable", "overloaded", "high demand", "resource exhausted",
             "resource_exhausted", "quota", "rate limit", "too many requests", "deadline exceeded"
         )
+    }
+
+    fun isFirebaseConfigured(): Boolean = runCatching { FirebaseApp.getInstance() }.isSuccess
+
+    private fun ensureFirebaseConfigured() {
+        check(isFirebaseConfigured()) {
+            "Layanan AI Cloud memerlukan google-services.json. Gunakan tombol Mode Lokal SNI di bawah untuk menghasilkan 3 opsi desain otomatis secara offline."
+        }
     }
 
     private val floorPlanSchema = Schema.obj(
@@ -204,6 +213,7 @@ class AiArchitectRepository {
         targetAreaSqm: Double,
         location: String
     ): FloorPlanAnalysisResult {
+        ensureFirebaseConfigured()
         val scaledBitmap = scaleBitmapSafely(bitmap)
         val prompt = content {
             image(scaledBitmap)
@@ -212,11 +222,13 @@ class AiArchitectRepository {
                 Anda adalah Insinyur Struktur & Arsitek Senior Indonesia bersertifikat SKK.
                 Analisis gambar denah bangunan ini untuk proyek di $location, jumlah lantai: $floors,
                 zona gempa: $seismicZone (SNI 1726:2019), perkiraan luas referensi: $targetAreaSqm m2.
-                Buat TEPAT 3 alternatif desain yang siap dipilih pengguna:
-                1) Opsi A: Desain Ekonomis Beton Bertulang SNI 2847:2019
-                2) Opsi B: Desain Struktur Baja / Komposit Bentang Lebar SNI 1729:2020
-                3) Opsi C: Desain Tahan Gempa SRPMK & Material Hijau Efisien Energi
-                Berikan angka biaya dalam Rupiah (IDR) yang realistis sesuai standar konstruksi Indonesia dan durasi dalam minggu.
+                Pastikan seluruh desain mematuhi SNI Sipil (SNI 2847:2019, SNI 1729:2020, SNI 8460:2017)
+                DAN SNI Arsitektur (SNI 03-1733-2004 Tata Ruang/KDH, SNI 03-6572-2001 Ventilasi Alami >=10%, SNI 03-6575-2001 Pencahayaan, SNI 03-1746-2000 Evakuasi/Tangga, Permen PUPR 21/2021 BGH/OTTV <= 35 W/m2).
+                Buat TEPAT 3 alternatif desain lengkap (struktur + fasad/atap 3D) yang siap dipilih pengguna:
+                1) Opsi A: Modern Tropis Beton Bertulang SNI 2847:2019 + Atap Limasan Baja Ringan & Dinding Hebel AAC
+                2) Opsi B: Industrial Bentang Lebar Baja WF SNI 1729:2020 + Atap Pelana Zincalume & Dinding Bata Merah Ekspos
+                3) Opsi C: Minimalis Hijau BGH Komposit SNI 2847 & 1729 + Dak Atap Beton Datar Roof-Garden
+                Berikan angka biaya dalam Rupiah (IDR) yang realistis sesuai AHSP Permen PUPR 8/2023 dan durasi dalam minggu.
                 Semua teks dalam Bahasa Indonesia yang jelas dan teknis.
                 """.trimIndent()
             )
@@ -259,6 +271,7 @@ class AiArchitectRepository {
         seismicZone: String,
         activeSystem: String
     ): Bim7DAiInsight {
+        ensureFirebaseConfigured()
         val prompt = """
             Anda adalah Konsultan Arsitek BIM 7D Indonesia.
             Evaluasi proyek: "$projectName" di $location ($buildingType, $floors lantai, luas $areaSqm m2, zona $seismicZone, sistem struktur: $activeSystem).
@@ -287,6 +300,7 @@ class AiArchitectRepository {
         atmosphere: AtmospherePreset,
         cameraAngleLabel: String
     ): Bitmap {
+        ensureFirebaseConfigured()
         val atmosphereDesc = when (atmosphere) {
             AtmospherePreset.CERAH_PAGI -> "crisp tropical morning sunlight, clear blue sky, soft realistic shadows, lush palm trees, sparkling reflecting pool"
             AtmospherePreset.GOLDEN_HOUR -> "dramatic warm golden hour sunset lighting, amber sky reflections on floor-to-ceiling architectural glass, long cinematic shadows"

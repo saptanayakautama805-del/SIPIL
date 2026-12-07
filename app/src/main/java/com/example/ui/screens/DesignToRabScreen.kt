@@ -178,6 +178,21 @@ private fun Step1LandAndRegulation(
     var soilText by remember { mutableStateOf(input.soilBearingKpa.toInt().toString()) }
     var floorHeightText by remember { mutableStateOf(input.floorHeightM.toString()) }
 
+    androidx.compose.runtime.LaunchedEffect(input.landWidthM, input.landDepthM, input.floors, input.floorHeightM) {
+        if (landWidthText.toDoubleOrNull() != input.landWidthM) {
+            landWidthText = Formatters.formatDecimal(input.landWidthM, 1)
+        }
+        if (landDepthText.toDoubleOrNull() != input.landDepthM) {
+            landDepthText = Formatters.formatDecimal(input.landDepthM, 1)
+        }
+        if (floorsText.toIntOrNull() != input.floors) {
+            floorsText = input.floors.toString()
+        }
+        if (floorHeightText.toDoubleOrNull() != input.floorHeightM) {
+            floorHeightText = input.floorHeightM.toString()
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -321,6 +336,11 @@ private fun Step1LandAndRegulation(
                                     style = MaterialTheme.typography.labelLarge
                                 )
                                 Text(result.pbgRegulationNote, style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    text = "GSB Depan ±${Formatters.formatDecimal(result.architecturalCompliance.gsbFrontM, 1)}m • KDH ${Formatters.formatDecimal(result.architecturalCompliance.kdhPercent, 1)}% (${if (result.architecturalCompliance.kdhCompliant) "Memenuhi ≥15%" else "Perlu tambah resapan"})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
@@ -486,6 +506,50 @@ private fun Step3SniStructuralOutput(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Rasio Beban/Kapasitas: ${(el.safetyRatio * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
                         Text(Formatters.formatCompactIdr(el.unitCostIdr), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
+                    }
+                }
+            }
+        }
+
+        item {
+            val arch = result.architecturalCompliance
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Audit Otomatis SNI Arsitektur & BGH", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "SNI 03-1733, SNI 03-6572, SNI 03-6575, SNI 03-1746 & SNI 6389",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        SniStatusChip(arch.overallArchitectureStatus, (arch.ottvWattPerSqm / 35.0))
+                    }
+                    HorizontalDivider()
+                    Text(
+                        "• Ventilasi Alami (SNI 03-6572): Bukaan ${Formatters.formatDecimal(arch.providedOpeningSqm, 1)} m² (min. ${Formatters.formatDecimal(arch.minVentilationOpeningSqm, 1)} m²) • ${Formatters.formatDecimal(arch.airChangesPerHour, 1)} ACH",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "• Pencahayaan & Selubung (SNI 03-6575 & 6389): WWR ${arch.windowToWallRatioPercent.toInt()}% • Target ${arch.targetLux} lux • OTTV ${Formatters.formatDecimal(arch.ottvWattPerSqm, 1)} W/m² (≤ 35 W/m²)",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "• Jalur Evakuasi & Tangga (SNI 03-1746): Pintu ${Formatters.formatDecimal(arch.mainDoorWidthM, 2)}m, Koridor ${Formatters.formatDecimal(arch.corridorWidthM, 2)}m • ${arch.stairSpec}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "• Program Ruang Arsitektur Otomatis (SNI 03-1733):",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    arch.recommendedRoomProgram.forEach { room ->
+                        Text("  - $room", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }

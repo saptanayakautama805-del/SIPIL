@@ -194,23 +194,49 @@ class MainViewModel(
     private val _videoExportState = MutableStateFlow<VideoExportUiState>(VideoExportUiState.Idle)
     val videoExportState: StateFlow<VideoExportUiState> = _videoExportState.asStateFlow()
 
+    val isCloudAiAvailable: Boolean
+        get() = aiRepository.isFirebaseConfigured()
+
     init {
         viewModelScope.launch {
-            repository.ensureDefaultMaterialsSeeded(currentUserId)
+            try {
+                repository.ensureDefaultMaterialsSeeded(currentUserId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Default material seeding warning", e)
+            }
         }
         startCloudListeners()
         viewModelScope.launch {
-            combine(isOnline, manualOfflineMode) { online, manual -> online && !manual }
-                .distinctUntilChanged()
-                .filter { it }
-                .collect {
-                    repository.pushAllPendingToCloud(currentUserId).onSuccess { count ->
-                        if (count > 0) {
-                            _syncMessage.value = "Koneksi pulih — $count data offline otomatis disinkronkan ke Cloud."
+            try {
+                combine(isOnline, manualOfflineMode) { online, manual -> online && !manual }
+                    .distinctUntilChanged()
+                    .filter { it }
+                    .collect {
+                        try {
+                            repository.pushAllPendingToCloud(currentUserId).onSuccess { count ->
+                                if (count > 0) {
+                                    _syncMessage.value = "Koneksi pulih — $count data offline otomatis disinkronkan ke Cloud."
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Auto-sync warning", e)
                         }
                     }
-                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Connectivity observer stopped", e)
+            }
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        repository.connectivity.unregister()
     }
 
     private fun startCloudListeners() {
@@ -542,14 +568,7 @@ class MainViewModel(
         val estArea = result.detectedAreaSqm.coerceIn(30.0, 20_000.0)
         val firstOpt = result.options.firstOrNull()
         if (firstOpt != null) {
-            val inferredSystem = inferStructuralSystem(firstOpt.structuralSystem)
-            val estFootprint = (estArea / _fullDesignInput.value.floors.coerceAtLeast(1)).coerceIn(30.0, 2_000.0)
-            val estSide = kotlin.math.sqrt(estFootprint / 0.6)
-            _fullDesignInput.value = _fullDesignInput.value.copy(
-                landWidthM = estSide.coerceIn(6.0, 60.0),
-                landDepthM = estSide.coerceIn(8.0, 80.0),
-                structuralSystem = inferredSystem
-            )
+            applyProposalToFullDesignInput(firstOpt, estArea)
         }
         val entities = result.options.mapIndexed { idx, opt ->
             FloorDesignEntity(
@@ -572,12 +591,95 @@ class MainViewModel(
         repository.saveFloorDesigns(entities)
     }
 
+    private fun applyProposalToFullDesignInput(
+        designName: String,
+        structuralSystemText: String,
+        summaryText: String,
+        areaSqmHint: Double? = null
+    ) {
+        val combined = "$designName $structuralSystemText $summaryText".lowercase()
+        val inferredSystem = inferStructuralSystem(structuralSystemText + " " + designName)
+        val inferredRoof = when {
+            "pelana" in combined || "zincalume" in combined || "spandek" in combined -> RoofDesignChoice.PELANA_WF
+            "dak" in combined || "datar" in combined || "minimalis" in combined || "roof-garden" in combined -> RoofDesignChoice.DAK_BETON
+            else -> RoofDesignChoice.LIMASAN_BAJA_RINGAN
+        }
+        val inferredWall = when {
+            "bata merah" in combined || "bata ekspos" in combined -> WallMaterialChoice.BATA_MERAH
+            "batako" in combined -> WallMaterialChoice.BATAKO
+            else -> WallMaterialChoice.HEBEL
+        }
+        val current = _fullDesignInput.value
+        val nextWidth = areaSqmHint?.let { est ->
+            val footprint = (est / current.floors.coerceAtLeast(1)).coerceIn(30.0, 2_000.0)
+            kotlin.math.sqrt(footprint / 0.6).coerceIn(6.0, 60.0)
+        } ?: current.landWidthM
+        val nextDepth = areaSqmHint?.let { (nextWidth * 1.45).coerceIn(8.0, 80.0) } ?: current.landDepthM
+        val nextBaysX = if (inferredSystem == DesignStructuralSystem.BAJA_WF) 2 else current.baysX
+        val nextBaysY = if (inferredSystem == DesignStructuralSystem.BAJA_WF) 2 else current.baysY
+
+        _fullDesignInput.value = current.copy(
+            projectName = designName.substringBefore(":").ifBlank { designName }.take(80),
+            landWidthM = nextWidth,
+            landDepthM = nextDepth,
+            baysX = nextBaysX,
+            baysY = nextBaysY,
+            structuralSystem = inferredSystem,
+            roofType = inferredRoof,
+            wallMaterial = inferredWall
+        )
+    }
+
+    private fun applyProposalToFullDesignInput(
+        proposal: com.example.data.remote.GeneratedDesignProposal,
+        areaSqmHint: Double? = null
+    ) {
+        applyProposalToFullDesignInput(
+            designName = proposal.designName,
+            structuralSystemText = proposal.structuralSystem,
+            summaryText = proposal.summary,
+            areaSqmHint = areaSqmHint
+        )
+    }
+
     private fun inferStructuralSystem(label: String): DesignStructuralSystem {
         val lower = label.lowercase()
         return when {
             "komposit" in lower -> DesignStructuralSystem.KOMPOSIT
             "baja" in lower || "wf" in lower || "1729" in lower -> DesignStructuralSystem.BAJA_WF
             else -> DesignStructuralSystem.BETON_SRPM
+        }
+    }
+
+    fun generateLocalSniFloorDesigns(
+        floors: Int,
+        seismicZone: String,
+        targetAreaSqm: Double,
+        location: String
+    ) {
+        viewModelScope.launch {
+            try {
+                _fullDesignInput.value = _fullDesignInput.value.copy(
+                    floors = floors.coerceIn(1, 8),
+                    seismicZone = seismicZone,
+                    location = location
+                )
+                val result = SniFullBuildingDesigner.proposeLocalArchitecturalDesigns(
+                    floors = floors,
+                    seismicZone = seismicZone,
+                    targetAreaSqm = targetAreaSqm,
+                    location = location,
+                    materials = materials.value
+                )
+                persistFloorPlanProposals(result)
+                _floorPlanAiState.value = AiUiState.Success(result)
+                _syncMessage.value = "3 opsi desain SNI Sipil & Arsitektur siap dilihat di 3D Live!"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Local SNI design generation failed", e)
+                _floorPlanAiState.value = AiUiState.Error(e.localizedMessage ?: "Gagal menyusun opsi desain lokal.")
+            }
         }
     }
 
@@ -591,6 +693,11 @@ class MainViewModel(
         viewModelScope.launch {
             _floorPlanAiState.value = AiUiState.Loading
             try {
+                _fullDesignInput.value = _fullDesignInput.value.copy(
+                    floors = floors.coerceIn(1, 8),
+                    seismicZone = seismicZone,
+                    location = location
+                )
                 val result = aiRepository.analyzeFloorPlanAndProposeDesigns(
                     bitmap = bitmap,
                     floors = floors,
@@ -602,7 +709,7 @@ class MainViewModel(
                 _floorPlanAiState.value = AiUiState.Success(result)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Floor plan AI analysis timed out", e)
-                _floorPlanAiState.value = AiUiState.Error("Analisis denah melebihi batas waktu. Coba lagi saat koneksi stabil.")
+                _floorPlanAiState.value = AiUiState.Error("Analisis denah melebihi batas waktu. Coba lagi atau gunakan tombol Mode Lokal SNI.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -730,45 +837,54 @@ class MainViewModel(
 
     fun selectFloorDesignOption(option: FloorDesignEntity) {
         viewModelScope.launch {
-            val all = floorDesigns.value.map {
-                it.copy(selected = it.id == option.id)
-            }
-            repository.saveFloorDesigns(all)
-            val inferredSystem = inferStructuralSystem(option.structuralSystem)
-            _fullDesignInput.value = _fullDesignInput.value.copy(
-                structuralSystem = inferredSystem
-            )
-            val proj = activeProject.value
-            if (proj != null) {
-                repository.saveProject(
-                    proj.copy(
-                        activeDesignOption = option.designName,
-                        budgetPlanIdr = option.estimatedCostIdr
+            try {
+                val all = floorDesigns.value.map {
+                    it.copy(selected = it.id == option.id)
+                }
+                if (all.isNotEmpty()) {
+                    repository.saveFloorDesigns(all)
+                }
+                applyProposalToFullDesignInput(
+                    designName = option.designName,
+                    structuralSystemText = option.structuralSystem,
+                    summaryText = option.summary
+                )
+                val proj = activeProject.value
+                if (proj != null) {
+                    repository.saveProject(
+                        proj.copy(
+                            activeDesignOption = option.designName,
+                            budgetPlanIdr = option.estimatedCostIdr
+                        )
                     )
-                )
-            } else {
-                val newId = "proj_${UUID.randomUUID().toString().take(10)}"
-                val autoProj = ProjectEntity(
-                    id = newId,
-                    userId = currentUserId,
-                    name = "Proyek ${option.designName.take(36)}".trim(),
-                    location = _fullDesignInput.value.location,
-                    buildingType = _fullDesignInput.value.buildingFunction.name,
-                    seismicZone = _fullDesignInput.value.seismicZone,
-                    floors = _fullDesignInput.value.floors.toLong(),
-                    areaSqm = fullDesignResult.value.totalBuildingAreaSqm.coerceAtLeast(36.0),
-                    budgetPlanIdr = option.estimatedCostIdr,
-                    progressPercent = 10L,
-                    deadlineEpochMs = System.currentTimeMillis() + option.durationWeeks.coerceAtLeast(4L) * 7L * 86_400_000L,
-                    reminderEnabled = true,
-                    activeDesignOption = option.designName,
-                    syncStatus = "PENDING",
-                    updatedAtMs = System.currentTimeMillis()
-                )
-                repository.saveProject(autoProj)
-                _selectedProjectId.value = newId
+                } else {
+                    val newId = "proj_${UUID.randomUUID().toString().take(10)}"
+                    val autoProj = ProjectEntity(
+                        id = newId,
+                        userId = currentUserId,
+                        name = "Proyek ${option.designName.take(36)}".trim(),
+                        location = _fullDesignInput.value.location,
+                        buildingType = _fullDesignInput.value.buildingFunction.name,
+                        seismicZone = _fullDesignInput.value.seismicZone,
+                        floors = _fullDesignInput.value.floors.toLong(),
+                        areaSqm = fullDesignResult.value.totalBuildingAreaSqm.coerceAtLeast(36.0),
+                        budgetPlanIdr = option.estimatedCostIdr,
+                        progressPercent = 10L,
+                        deadlineEpochMs = System.currentTimeMillis() + option.durationWeeks.coerceAtLeast(4L) * 7L * 86_400_000L,
+                        reminderEnabled = true,
+                        activeDesignOption = option.designName,
+                        syncStatus = "PENDING",
+                        updatedAtMs = System.currentTimeMillis()
+                    )
+                    repository.saveProject(autoProj)
+                    _selectedProjectId.value = newId
+                }
+                _syncMessage.value = "Desain '${option.designName}' otomatis diterapkan ke Proyek, RAB, 7D & 3D Live!"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed selecting floor design option", e)
             }
-            _syncMessage.value = "Desain '${option.designName}' otomatis diterapkan ke Proyek, RAB & Simulasi 7D!"
         }
     }
 
@@ -915,14 +1031,18 @@ class MainViewModel(
     fun activeGeometrySpec(): BuildingGeometrySpec {
         val design = fullDesignResult.value
         val proj = activeProject.value
-        return if (proj != null && proj.name != design.input.projectName) {
-            design.geometrySpec.copy(
+        val activeDesignOpt = floorDesigns.value.firstOrNull { it.selected }
+        val baseSpec = design.geometrySpec
+        return when {
+            activeDesignOpt != null -> baseSpec.copy(
+                projectName = activeDesignOpt.designName.substringBefore(":").ifBlank { baseSpec.projectName }
+            )
+            proj != null && proj.name != design.input.projectName -> baseSpec.copy(
                 projectName = proj.name,
                 floors = proj.floors.toInt().coerceIn(1, 8),
                 totalAreaSqm = proj.areaSqm
             )
-        } else {
-            design.geometrySpec
+            else -> baseSpec
         }
     }
 

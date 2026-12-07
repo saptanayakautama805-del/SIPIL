@@ -29,7 +29,7 @@ object ReportExporter {
     private fun toFileUri(context: Context, file: File): Uri =
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
 
-    fun shareFile(context: Context, uri: Uri, mimeType: String, chooserTitle: String) {
+    fun shareFile(context: Context, uri: Uri, mimeType: String, chooserTitle: String): Boolean {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = mimeType
             putExtra(Intent.EXTRA_STREAM, uri)
@@ -38,7 +38,17 @@ object ReportExporter {
         val chooser = Intent.createChooser(intent, chooserTitle).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(chooser)
+        return runCatching {
+            context.startActivity(chooser)
+            true
+        }.getOrElse {
+            android.widget.Toast.makeText(
+                context,
+                "File berhasil disimpan di cache ekspor. Tidak ada aplikasi pembuka yang terpasang.",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+            false
+        }
     }
 
     fun exportCalculationPdf(
@@ -327,10 +337,12 @@ object ReportExporter {
         val linePaint = Paint().apply { color = Color.parseColor("#CBD5E1"); strokeWidth = 1f }
 
         var y = 116f
-        c1.drawText("1. RINGKASAN REGULASI & GEOMETRI BANGUNAN", 34f, y, bold); y += 18f
-        c1.drawText("• Lahan: ${design.landAreaSqm.toInt()} m² | Tapak: ${Formatters.formatDecimal(design.footprintWidthM, 1)}m × ${Formatters.formatDecimal(design.footprintDepthM, 1)}m (${design.footprintSqm.toInt()} m²)", 38f, y, text); y += 15f
-        c1.drawText("• Total Luas Bangunan (${design.input.floors} Lt): ${design.totalBuildingAreaSqm.toInt()} m² | Zona Gempa: ${design.input.seismicZone}", 38f, y, text); y += 15f
-        c1.drawText("• ${design.pbgRegulationNote}", 38f, y, text); y += 22f
+        val arch = design.architecturalCompliance
+        c1.drawText("1. RINGKASAN REGULASI SIPIL & ARSITEKTUR (SNI & PP 16/2021)", 34f, y, bold); y += 17f
+        c1.drawText("• Lahan: ${design.landAreaSqm.toInt()} m² | Tapak: ${Formatters.formatDecimal(design.footprintWidthM, 1)}m × ${Formatters.formatDecimal(design.footprintDepthM, 1)}m (${design.footprintSqm.toInt()} m²)", 38f, y, text); y += 14f
+        c1.drawText("• Luas Total (${design.input.floors} Lt): ${design.totalBuildingAreaSqm.toInt()} m² | Gempa: ${design.input.seismicZone} | GSB ±${Formatters.formatDecimal(arch.gsbFrontM, 1)}m | KDH ${Formatters.formatDecimal(arch.kdhPercent, 1)}%", 38f, y, text); y += 14f
+        c1.drawText("• Arsitektur SNI: Ventilasi ${Formatters.formatDecimal(arch.providedOpeningSqm, 1)}m² (${arch.airChangesPerHour} ACH), WWR ${arch.windowToWallRatioPercent.toInt()}%, OTTV ${Formatters.formatDecimal(arch.ottvWattPerSqm, 1)} W/m² [${arch.overallArchitectureStatus}]", 38f, y, text); y += 14f
+        c1.drawText("• ${design.pbgRegulationNote}", 38f, y, text); y += 20f
 
         c1.drawLine(34f, y, 561f, y, linePaint); y += 18f
         c1.drawText("2. HASIL DESAIN ELEMEN STRUKTUR SNI (STATUS: ${design.overallSniStatus})", 34f, y, bold); y += 18f
@@ -368,13 +380,15 @@ object ReportExporter {
         design: FullBuildingDesignResult
     ): Uri {
         val outFile = File(exportsDir(context), "SipilNusa_RAB_Lengkap_${System.currentTimeMillis()}.xlsx")
+        val archXls = design.architecturalCompliance
         val rows = mutableListOf<List<Any>>(
-            listOf("DESAIN BANGUNAN DARI AWAL BERDASARKAN SNI & RAB LENGKAP"),
+            listOf("DESAIN BANGUNAN DARI AWAL BERDASARKAN SNI SIPIL & ARSITEKTUR SERTA RAB LENGKAP"),
             listOf("Nama Proyek", design.input.projectName),
             listOf("Lokasi", design.input.location),
             listOf("Luas Lahan / Bangunan", "${design.landAreaSqm.toInt()} m2 / ${design.totalBuildingAreaSqm.toInt()} m2 (${design.input.floors} Lt)"),
             listOf("Sistem Struktur", design.input.structuralSystem.label),
             listOf("Kepatuhan PBG / PP 16/2021", design.pbgRegulationNote),
+            listOf("Audit Arsitektur SNI (03-1733/6572/6575/1746)", "Status ${archXls.overallArchitectureStatus} | GSB ${Formatters.formatDecimal(archXls.gsbFrontM, 1)}m | KDH ${Formatters.formatDecimal(archXls.kdhPercent, 1)}% | Ventilasi ${Formatters.formatDecimal(archXls.providedOpeningSqm, 1)}m2 | WWR ${archXls.windowToWallRatioPercent.toInt()}% | OTTV ${Formatters.formatDecimal(archXls.ottvWattPerSqm, 1)} W/m2"),
             listOf(""),
             listOf("RINGKASAN STRUKTUR SNI"),
             listOf("ELEMEN", "DIMENSI / PROFIL", "TULANGAN / SAMBUNGAN", "STANDAR SNI", "STATUS", "RASIO")
