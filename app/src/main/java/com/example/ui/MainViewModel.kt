@@ -47,6 +47,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -197,6 +199,18 @@ class MainViewModel(
             repository.ensureDefaultMaterialsSeeded(currentUserId)
         }
         startCloudListeners()
+        viewModelScope.launch {
+            combine(isOnline, manualOfflineMode) { online, manual -> online && !manual }
+                .distinctUntilChanged()
+                .filter { it }
+                .collect {
+                    repository.pushAllPendingToCloud(currentUserId).onSuccess { count ->
+                        if (count > 0) {
+                            _syncMessage.value = "Koneksi pulih — $count data offline otomatis disinkronkan ke Cloud."
+                        }
+                    }
+                }
+        }
     }
 
     private fun startCloudListeners() {
@@ -525,6 +539,18 @@ class MainViewModel(
 
     private suspend fun persistFloorPlanProposals(result: FloorPlanAnalysisResult) {
         val projId = activeProject.value?.id ?: "general"
+        val estArea = result.detectedAreaSqm.coerceIn(30.0, 20_000.0)
+        val firstOpt = result.options.firstOrNull()
+        if (firstOpt != null) {
+            val inferredSystem = inferStructuralSystem(firstOpt.structuralSystem)
+            val estFootprint = (estArea / _fullDesignInput.value.floors.coerceAtLeast(1)).coerceIn(30.0, 2_000.0)
+            val estSide = kotlin.math.sqrt(estFootprint / 0.6)
+            _fullDesignInput.value = _fullDesignInput.value.copy(
+                landWidthM = estSide.coerceIn(6.0, 60.0),
+                landDepthM = estSide.coerceIn(8.0, 80.0),
+                structuralSystem = inferredSystem
+            )
+        }
         val entities = result.options.mapIndexed { idx, opt ->
             FloorDesignEntity(
                 id = "des_${projId}_$idx",
@@ -544,6 +570,15 @@ class MainViewModel(
             )
         }
         repository.saveFloorDesigns(entities)
+    }
+
+    private fun inferStructuralSystem(label: String): DesignStructuralSystem {
+        val lower = label.lowercase()
+        return when {
+            "komposit" in lower -> DesignStructuralSystem.KOMPOSIT
+            "baja" in lower || "wf" in lower || "1729" in lower -> DesignStructuralSystem.BAJA_WF
+            else -> DesignStructuralSystem.BETON_SRPM
+        }
     }
 
     fun analyzeFloorPlan(
@@ -699,6 +734,10 @@ class MainViewModel(
                 it.copy(selected = it.id == option.id)
             }
             repository.saveFloorDesigns(all)
+            val inferredSystem = inferStructuralSystem(option.structuralSystem)
+            _fullDesignInput.value = _fullDesignInput.value.copy(
+                structuralSystem = inferredSystem
+            )
             val proj = activeProject.value
             if (proj != null) {
                 repository.saveProject(
@@ -707,8 +746,29 @@ class MainViewModel(
                         budgetPlanIdr = option.estimatedCostIdr
                     )
                 )
+            } else {
+                val newId = "proj_${UUID.randomUUID().toString().take(10)}"
+                val autoProj = ProjectEntity(
+                    id = newId,
+                    userId = currentUserId,
+                    name = "Proyek ${option.designName.take(36)}".trim(),
+                    location = _fullDesignInput.value.location,
+                    buildingType = _fullDesignInput.value.buildingFunction.name,
+                    seismicZone = _fullDesignInput.value.seismicZone,
+                    floors = _fullDesignInput.value.floors.toLong(),
+                    areaSqm = fullDesignResult.value.totalBuildingAreaSqm.coerceAtLeast(36.0),
+                    budgetPlanIdr = option.estimatedCostIdr,
+                    progressPercent = 10L,
+                    deadlineEpochMs = System.currentTimeMillis() + option.durationWeeks.coerceAtLeast(4L) * 7L * 86_400_000L,
+                    reminderEnabled = true,
+                    activeDesignOption = option.designName,
+                    syncStatus = "PENDING",
+                    updatedAtMs = System.currentTimeMillis()
+                )
+                repository.saveProject(autoProj)
+                _selectedProjectId.value = newId
             }
-            _syncMessage.value = "Desain '${option.designName}' diterapkan ke proyek & simulasi 7D!"
+            _syncMessage.value = "Desain '${option.designName}' otomatis diterapkan ke Proyek, RAB & Simulasi 7D!"
         }
     }
 

@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -170,6 +171,13 @@ private fun Step1LandAndRegulation(
     onUpdate: ((FullDesignInput) -> FullDesignInput) -> Unit,
     onNext: () -> Unit
 ) {
+    var landWidthText by remember { mutableStateOf(input.landWidthM.toInt().toString()) }
+    var landDepthText by remember { mutableStateOf(input.landDepthM.toInt().toString()) }
+    var floorsText by remember { mutableStateOf(input.floors.toString()) }
+    var kdbText by remember { mutableStateOf(input.maxKdbPercent.toInt().toString()) }
+    var soilText by remember { mutableStateOf(input.soilBearingKpa.toInt().toString()) }
+    var floorHeightText by remember { mutableStateOf(input.floorHeightM.toString()) }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -209,9 +217,10 @@ private fun Step1LandAndRegulation(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
-                            value = input.landWidthM.toInt().toString(),
+                            value = landWidthText,
                             onValueChange = { v ->
-                                v.toDoubleOrNull()?.let { w -> onUpdate { it.copy(landWidthM = w) } }
+                                landWidthText = v.filter { it.isDigit() || it == '.' }
+                                landWidthText.toDoubleOrNull()?.let { w -> onUpdate { it.copy(landWidthM = w.coerceIn(4.0, 200.0)) } }
                             },
                             label = { Text("Lebar Lahan (m)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -219,9 +228,10 @@ private fun Step1LandAndRegulation(
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
-                            value = input.landDepthM.toInt().toString(),
+                            value = landDepthText,
                             onValueChange = { v ->
-                                v.toDoubleOrNull()?.let { d -> onUpdate { it.copy(landDepthM = d) } }
+                                landDepthText = v.filter { it.isDigit() || it == '.' }
+                                landDepthText.toDoubleOrNull()?.let { d -> onUpdate { it.copy(landDepthM = d.coerceIn(4.0, 200.0)) } }
                             },
                             label = { Text("Panjang Lahan (m)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -232,9 +242,10 @@ private fun Step1LandAndRegulation(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
-                            value = input.floors.toString(),
+                            value = floorsText,
                             onValueChange = { v ->
-                                v.toIntOrNull()?.let { f -> onUpdate { it.copy(floors = f.coerceIn(1, 8)) } }
+                                floorsText = v.filter { it.isDigit() }
+                                floorsText.toIntOrNull()?.let { f -> onUpdate { it.copy(floors = f.coerceIn(1, 8)) } }
                             },
                             label = { Text("Jumlah Lantai (1–8)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -242,9 +253,10 @@ private fun Step1LandAndRegulation(
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
-                            value = input.maxKdbPercent.toInt().toString(),
+                            value = kdbText,
                             onValueChange = { v ->
-                                v.toDoubleOrNull()?.let { k -> onUpdate { it.copy(maxKdbPercent = k.coerceIn(25.0, 85.0)) } }
+                                kdbText = v.filter { it.isDigit() }
+                                kdbText.toDoubleOrNull()?.let { k -> onUpdate { it.copy(maxKdbPercent = k.coerceIn(25.0, 85.0)) } }
                             },
                             label = { Text("Batas KDB (%)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -255,9 +267,10 @@ private fun Step1LandAndRegulation(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
-                            value = input.soilBearingKpa.toInt().toString(),
+                            value = soilText,
                             onValueChange = { v ->
-                                v.toDoubleOrNull()?.let { s -> onUpdate { it.copy(soilBearingKpa = s.coerceIn(50.0, 400.0)) } }
+                                soilText = v.filter { it.isDigit() }
+                                soilText.toDoubleOrNull()?.let { s -> onUpdate { it.copy(soilBearingKpa = s.coerceIn(50.0, 400.0)) } }
                             },
                             label = { Text("Daya Dukung Tanah (kPa)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -265,9 +278,10 @@ private fun Step1LandAndRegulation(
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
-                            value = input.floorHeightM.toString(),
+                            value = floorHeightText,
                             onValueChange = { v ->
-                                v.toDoubleOrNull()?.let { h -> onUpdate { it.copy(floorHeightM = h.coerceIn(2.8, 5.5)) } }
+                                floorHeightText = v.filter { it.isDigit() || it == '.' }
+                                floorHeightText.toDoubleOrNull()?.let { h -> onUpdate { it.copy(floorHeightM = h.coerceIn(2.8, 5.5)) } }
                             },
                             label = { Text("Tinggi Per Lantai (m)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),

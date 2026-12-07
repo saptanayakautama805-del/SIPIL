@@ -57,6 +57,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -117,6 +118,7 @@ fun BlueprintCameraScreen(
     var cameraError by remember { mutableStateOf<String?>(null) }
     var torchEnabled by remember { mutableStateOf(false) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
+    var autoProcessAfterCapture by remember { mutableStateOf(true) }
 
     var floorsInput by remember(activeProject?.id) {
         mutableStateOf((activeProject?.floors ?: 2L).toString())
@@ -242,10 +244,30 @@ fun BlueprintCameraScreen(
                     }
 
                     Text(
-                        text = "Foto denah kertas atau cetak biru fisik di meja kerja Anda. Foto akan diunggah aman ke Firebase Storage lalu dianalisis AI untuk menyusun 3 pilihan struktur SNI.",
+                        text = "Foto denah kertas atau cetak biru fisik di meja kerja Anda. Foto otomatis diunggah aman ke Firebase Storage lalu langsung diproses AI menjadi 3 pilihan struktur SNI.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Otomatis Unggah & Analisis Setelah Foto", style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                text = "Langsung kirim ke Firebase Storage & AI begitu foto diambil",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = autoProcessAfterCapture,
+                            onCheckedChange = { autoProcessAfterCapture = it },
+                            modifier = Modifier.testTag("auto_process_camera_switch")
+                        )
+                    }
 
                     if (!hasCameraPermission) {
                         Surface(
@@ -396,6 +418,15 @@ fun BlueprintCameraScreen(
                                                 capturedBitmap = processed
                                                 viewModel.resetBlueprintCameraState()
                                                 cameraError = null
+                                                if (autoProcessAfterCapture) {
+                                                    viewModel.uploadBlueprintToStorageAndAnalyze(
+                                                        bitmap = processed,
+                                                        floors = floorsInput.toIntOrNull() ?: 2,
+                                                        seismicZone = seismicZone,
+                                                        targetAreaSqm = areaInput.toDoubleOrNull() ?: 160.0,
+                                                        location = activeProject?.location ?: "Indonesia"
+                                                    )
+                                                }
                                             } else {
                                                 cameraError = "Gagal memproses foto dari kamera."
                                             }
