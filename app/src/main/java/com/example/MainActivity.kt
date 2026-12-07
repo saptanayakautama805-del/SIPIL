@@ -16,9 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Home
@@ -49,7 +49,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,7 +56,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -71,6 +69,7 @@ import com.example.data.remote.CloudSyncRepository
 import com.example.data.repository.SipilRepository
 import com.example.notifications.DeadlineReminderScheduler
 import com.example.ui.AuthScreen
+import com.example.ui.FloatingAccountLoginDialog
 import com.example.ui.MainViewModel
 import com.example.ui.components.SyncStatusBadge
 import com.example.ui.screens.Architect7DScreen
@@ -78,12 +77,12 @@ import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.MaterialsFinanceScreen
 import com.example.ui.screens.StandardsScreen
 import com.example.ui.screens.StructuralScreen
-import com.example.ui.signOutUser
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.SipilNusaTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 
 class MainActivity : ComponentActivity() {
@@ -134,9 +133,10 @@ fun SipilNusaRoot(
     } else {
         key(user.uid) {
             SipilNusaMainShell(
-                currentUserId = user.uid,
+                currentUser = user,
                 themeMode = themeMode,
-                onToggleTheme = onToggleTheme
+                onToggleTheme = onToggleTheme,
+                onAuthChanged = { currentUser = Firebase.auth.currentUser }
             )
         }
     }
@@ -151,13 +151,14 @@ private data class NavTab(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SipilNusaMainShell(
-    currentUserId: String,
+    currentUser: FirebaseUser,
     themeMode: AppThemeMode,
-    onToggleTheme: () -> Unit
+    onToggleTheme: () -> Unit,
+    onAuthChanged: () -> Unit
 ) {
+    val currentUserId = currentUser.uid
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    var showFloatingLoginDialog by remember { mutableStateOf(false) }
 
     val viewModel: MainViewModel = viewModel(
         key = currentUserId,
@@ -259,12 +260,13 @@ fun SipilNusaMainShell(
                                 )
                             }
                             IconButton(
-                                onClick = { signOutUser(credentialManager, scope) },
-                                modifier = Modifier.testTag("sign_out_button")
+                                onClick = { showFloatingLoginDialog = true },
+                                modifier = Modifier.testTag("open_floating_login_window_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Logout,
-                                    contentDescription = "Keluar Akun"
+                                    imageVector = Icons.Default.AccountCircle,
+                                    contentDescription = "Jendela Login & Akun",
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
@@ -356,5 +358,16 @@ fun SipilNusaMainShell(
                 }
             }
         }
+    }
+
+    if (showFloatingLoginDialog) {
+        FloatingAccountLoginDialog(
+            currentUser = currentUser,
+            isOnline = isOnline && !manualOffline,
+            onDismiss = { showFloatingLoginDialog = false },
+            onSyncNow = { viewModel.syncNow() },
+            onAccountSwitched = onAuthChanged,
+            onSignedOut = onAuthChanged
+        )
     }
 }

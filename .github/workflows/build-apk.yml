@@ -8,8 +8,6 @@ on:
       - "v*"
   workflow_dispatch:
 
-# Also trigger automatically on every branch push so pushed code builds immediately
-# without needing to guess whether the repository uses main or master.
 permissions:
   contents: write
 
@@ -31,6 +29,12 @@ jobs:
       - name: Setup Android SDK & Accept Licenses
         uses: android-actions/setup-android@v3
 
+      - name: Ensure Android SDK Licenses Accepted
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -d "$ANDROID_HOME/cmdline-tools" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
@@ -47,10 +51,10 @@ jobs:
           fi
 
       - name: Run SNI Unit Tests
-        run: ./gradlew :app:testDebugUnitTest --tests com.example.SniCalculatorsUnitTest --tests com.example.ExampleUnitTest
+        run: ./gradlew :app:testDebugUnitTest --tests com.example.SniCalculatorsUnitTest --tests com.example.ExampleUnitTest --no-configuration-cache
 
       - name: Build Signed Debug APK
-        run: ./gradlew :app:assembleDebug
+        run: ./gradlew :app:assembleDebug --no-configuration-cache
 
       - name: Build Signed Release APK (If Keystore Secret Configured)
         if: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' }}
@@ -60,7 +64,7 @@ jobs:
         run: |
           echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | tr -d '\r\n' | base64 -d > my-upload-key.jks
           export KEYSTORE_PATH="$PWD/my-upload-key.jks"
-          ./gradlew :app:assembleRelease
+          ./gradlew :app:assembleRelease --no-configuration-cache
 
       - name: Package Downloadable APK Files
         run: |
@@ -78,6 +82,7 @@ jobs:
           retention-days: 30
 
       - name: Publish APK to GitHub Releases
+        continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'latest-apk' }}
