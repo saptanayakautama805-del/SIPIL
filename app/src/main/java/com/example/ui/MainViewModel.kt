@@ -1,0 +1,794 @@
+package com.example.ui
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.CalculationEntity
+import com.example.data.local.FloorDesignEntity
+import com.example.data.local.MaterialEntity
+import com.example.data.local.ProjectEntity
+import com.example.data.local.TransactionEntity
+import com.example.data.remote.AiArchitectRepository
+import com.example.data.remote.Bim7DAiInsight
+import com.example.data.remote.FloorPlanAnalysisResult
+import com.example.data.repository.SipilRepository
+import com.example.domain.AtmospherePreset
+import com.example.domain.Bim7DSimulationPlan
+import com.example.domain.Bim7DSimulator
+import com.example.domain.BuildingGeometrySpec
+import com.example.domain.CameraPathMode
+import com.example.domain.ComparisonScenario
+import com.example.domain.ConcreteInput
+import com.example.domain.ConcreteResult
+import com.example.domain.ConcreteSniCalculator
+import com.example.domain.DesignStructuralSystem
+import com.example.domain.FullBuildingDesignResult
+import com.example.domain.FullDesignInput
+import com.example.domain.MaterialComparator
+import com.example.domain.MaterialOptionComparison
+import com.example.domain.RoofDesignChoice
+import com.example.domain.SniFullBuildingDesigner
+import com.example.domain.SteelInput
+import com.example.domain.SteelResult
+import com.example.domain.SteelSniCalculator
+import com.example.domain.WallMaterialChoice
+import com.example.export.RealVideoExporter
+import com.example.notifications.DeadlineReminderScheduler
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+sealed interface AiUiState<out T> {
+    data object Idle : AiUiState<Nothing>
+    data object Loading : AiUiState<Nothing>
+    data class Success<T>(val data: T) : AiUiState<T>
+    data class Error(val message: String) : AiUiState<Nothing>
+}
+
+sealed interface VideoExportUiState {
+    data object Idle : VideoExportUiState
+    data class Encoding(val progress: Float) : VideoExportUiState
+    data class Success(val videoUri: Uri) : VideoExportUiState
+    data class Error(val message: String) : VideoExportUiState
+}
+
+class MainViewModel(
+    private val repository: SipilRepository,
+    private val aiRepository: AiArchitectRepository,
+    private val currentUserId: String
+) : ViewModel() {
+
+    companion object {
+        private const val TAG = "MainViewModel"
+    }
+
+    val isOnline: StateFlow<Boolean> = repository.connectivity.isOnline
+    val manualOfflineMode: StateFlow<Boolean> = repository.connectivity.manualOfflineMode
+
+    val projects: StateFlow<List<ProjectEntity>> = repository.observeProjects(currentUserId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val calculations: StateFlow<List<CalculationEntity>> = repository.observeCalculations(currentUserId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val materials: StateFlow<List<MaterialEntity>> = repository.observeMaterials(currentUserId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val transactions: StateFlow<List<TransactionEntity>> = repository.observeTransactions(currentUserId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val floorDesigns: StateFlow<List<FloorDesignEntity>> = repository.observeFloorDesigns(currentUserId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val _selectedProjectId = MutableStateFlow<String?>(null)
+    val activeProject: StateFlow<ProjectEntity?> = combine(projects, _selectedProjectId) { list, id ->
+        list.firstOrNull { it.id == id } ?: list.firstOrNull()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    private val _syncMessage = MutableStateFlow<String?>(null)
+    val syncMessage: StateFlow<String?> = _syncMessage.asStateFlow()
+
+    // Structural Calculators Live State
+    private val _concreteInput = MutableStateFlow(ConcreteInput())
+    val concreteInput: StateFlow<ConcreteInput> = _concreteInput.asStateFlow()
+
+    val concreteResult: StateFlow<ConcreteResult> = combine(_concreteInput, materials) { input, mats ->
+        val concretePrice = mats.firstOrNull { it.code == "MAT-BTN-K300" }?.unitPriceIdr ?: 1_050_000.0
+        val rebarPrice = mats.firstOrNull { it.code == "MAT-TLG-BJTS" }?.unitPriceIdr ?: 15_400.0
+        val formworkPrice = mats.firstOrNull { it.code == "MAT-FIN-BKS" }?.unitPriceIdr ?: 185_000.0
+        ConcreteSniCalculator.calculate(input, concretePrice, rebarPrice, formworkPrice)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000L),
+        ConcreteSniCalculator.calculate(ConcreteInput())
+    )
+
+    private val _steelInput = MutableStateFlow(SteelInput())
+    val steelInput: StateFlow<SteelInput> = _steelInput.asStateFlow()
+
+    val steelResult: StateFlow<SteelResult> = combine(_steelInput, materials) { input, mats ->
+        val steelPrice = mats.firstOrNull { it.code == "MAT-BJ-WF37" }?.unitPriceIdr ?: 19_800.0
+        SteelSniCalculator.calculate(input, steelPrice)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000L),
+        SteelSniCalculator.calculate(SteelInput())
+    )
+
+    // Material Comparison Live State
+    private val _comparisonScenario = MutableStateFlow(ComparisonScenario.STRUCTURE_FRAME)
+    val comparisonScenario: StateFlow<ComparisonScenario> = _comparisonScenario.asStateFlow()
+
+    private val _comparisonArea = MutableStateFlow(160.0)
+    val comparisonArea: StateFlow<Double> = _comparisonArea.asStateFlow()
+
+    val comparisonResults: StateFlow<List<MaterialOptionComparison>> =
+        combine(_comparisonScenario, _comparisonArea, materials) { scenario, area, mats ->
+            MaterialComparator.compare(scenario, area, mats)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    // 7D BIM Simulation Plan
+    val bim7DSimulation: StateFlow<Bim7DSimulationPlan> = combine(activeProject, floorDesigns) { proj, _ ->
+        Bim7DSimulator.buildSimulation(proj)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000L),
+        Bim7DSimulator.buildSimulation(null)
+    )
+
+    // AI States
+    private val _floorPlanAiState = MutableStateFlow<AiUiState<FloorPlanAnalysisResult>>(AiUiState.Idle)
+    val floorPlanAiState: StateFlow<AiUiState<FloorPlanAnalysisResult>> = _floorPlanAiState.asStateFlow()
+
+    private val _bim7dAiState = MutableStateFlow<AiUiState<Bim7DAiInsight>>(AiUiState.Idle)
+    val bim7dAiState: StateFlow<AiUiState<Bim7DAiInsight>> = _bim7dAiState.asStateFlow()
+
+    // End-to-End SNI Design -> RAB Live State
+    private val _fullDesignInput = MutableStateFlow(FullDesignInput())
+    val fullDesignInput: StateFlow<FullDesignInput> = _fullDesignInput.asStateFlow()
+
+    val fullDesignResult: StateFlow<FullBuildingDesignResult> =
+        combine(_fullDesignInput, materials) { input, mats ->
+            SniFullBuildingDesigner.design(input, mats)
+        }.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000L),
+            SniFullBuildingDesigner.design(FullDesignInput())
+        )
+
+    // Lumion-style Video Real & AI Photorealistic Render States
+    private val _photorealisticRenderState = MutableStateFlow<AiUiState<Bitmap>>(AiUiState.Idle)
+    val photorealisticRenderState: StateFlow<AiUiState<Bitmap>> = _photorealisticRenderState.asStateFlow()
+
+    private val _videoExportState = MutableStateFlow<VideoExportUiState>(VideoExportUiState.Idle)
+    val videoExportState: StateFlow<VideoExportUiState> = _videoExportState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            repository.ensureDefaultMaterialsSeeded(currentUserId)
+        }
+        startCloudListeners()
+    }
+
+    private fun startCloudListeners() {
+        viewModelScope.launch {
+            repository.observeCloudProjects(currentUserId)
+                .catch { e -> handleCloudFlowError("projects", e) }
+                .collect { remote -> repository.mergeCloudSnapshotProjects(currentUserId, remote) }
+        }
+        viewModelScope.launch {
+            repository.observeCloudCalculations(currentUserId)
+                .catch { e -> handleCloudFlowError("calculations", e) }
+                .collect { remote -> repository.mergeCloudSnapshotCalculations(currentUserId, remote) }
+        }
+        viewModelScope.launch {
+            repository.observeCloudMaterials(currentUserId)
+                .catch { e -> handleCloudFlowError("materials", e) }
+                .collect { remote -> repository.mergeCloudSnapshotMaterials(currentUserId, remote) }
+        }
+        viewModelScope.launch {
+            repository.observeCloudTransactions(currentUserId)
+                .catch { e -> handleCloudFlowError("transactions", e) }
+                .collect { remote -> repository.mergeCloudSnapshotTransactions(currentUserId, remote) }
+        }
+        viewModelScope.launch {
+            repository.observeCloudFloorDesigns(currentUserId)
+                .catch { e -> handleCloudFlowError("floor_designs", e) }
+                .collect { remote -> repository.mergeCloudSnapshotFloorDesigns(currentUserId, remote) }
+        }
+    }
+
+    private fun handleCloudFlowError(collection: String, error: Throwable) {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val root = firestoreError ?: error
+        Log.w(TAG, "Cloud observer error on $collection", root)
+        _syncMessage.value = "Mode Offline Lokal aktif (${root.localizedMessage ?: "sinkronisasi tertunda"})"
+    }
+
+    fun selectProject(projectId: String) {
+        _selectedProjectId.value = projectId
+    }
+
+    fun setManualOfflineMode(enabled: Boolean) {
+        repository.connectivity.setManualOfflineMode(enabled)
+        _syncMessage.value = if (enabled) {
+            "Mode Offline diaktifkan. Semua perhitungan tersimpan aman di perangkat."
+        } else {
+            "Mode Online aktif. Mengaktifkan sinkronisasi cloud..."
+        }
+        if (!enabled) {
+            syncNow()
+        }
+    }
+
+    fun syncNow() {
+        viewModelScope.launch {
+            val res = repository.pushAllPendingToCloud(currentUserId)
+            res.onSuccess { count ->
+                _syncMessage.value = if (count > 0) {
+                    "Sinkronisasi cloud berhasil ($count pembaruan diunggah)."
+                } else {
+                    "Semua data sudah tersinkronisasi aman dengan cloud."
+                }
+            }.onFailure { err ->
+                _syncMessage.value = err.localizedMessage ?: "Sinkronisasi tertunda (mode offline)."
+            }
+        }
+    }
+
+    fun clearSyncMessage() {
+        _syncMessage.value = null
+    }
+
+    fun updateConcreteInput(updater: (ConcreteInput) -> ConcreteInput) {
+        _concreteInput.value = updater(_concreteInput.value)
+    }
+
+    fun updateSteelInput(updater: (SteelInput) -> SteelInput) {
+        _steelInput.value = updater(_steelInput.value)
+    }
+
+    fun updateComparison(scenario: ComparisonScenario, area: Double) {
+        _comparisonScenario.value = scenario
+        _comparisonArea.value = area.coerceAtLeast(1.0)
+    }
+
+    fun saveProject(
+        context: Context,
+        existingId: String?,
+        name: String,
+        location: String,
+        buildingType: String,
+        seismicZone: String,
+        floors: Long,
+        areaSqm: Double,
+        budgetPlanIdr: Double,
+        progressPercent: Long,
+        deadlineEpochMs: Long,
+        reminderEnabled: Boolean
+    ) {
+        viewModelScope.launch {
+            val existing = projects.value.firstOrNull { it.id == existingId }
+            val id = existing?.id ?: "proj_${UUID.randomUUID().toString().take(10)}"
+            val entity = ProjectEntity(
+                id = id,
+                userId = currentUserId,
+                name = name.trim().ifBlank { "Proyek Baru" }.take(120),
+                location = location.trim().ifBlank { "Jakarta" }.take(120),
+                buildingType = buildingType,
+                seismicZone = seismicZone,
+                floors = floors.coerceIn(1L, 100L),
+                areaSqm = areaSqm.coerceIn(1.0, 1_000_000.0),
+                budgetPlanIdr = budgetPlanIdr.coerceAtLeast(0.0),
+                progressPercent = progressPercent.coerceIn(0L, 100L),
+                deadlineEpochMs = deadlineEpochMs.coerceAtLeast(System.currentTimeMillis()),
+                reminderEnabled = reminderEnabled,
+                activeDesignOption = existing?.activeDesignOption,
+                syncStatus = "PENDING",
+                updatedAtMs = System.currentTimeMillis()
+            )
+            val res = repository.saveProject(entity)
+            _selectedProjectId.value = entity.id
+            DeadlineReminderScheduler.scheduleProjectReminders(
+                context = context,
+                projectId = entity.id,
+                projectName = entity.name,
+                deadlineEpochMs = entity.deadlineEpochMs,
+                progressPercent = entity.progressPercent,
+                enabled = entity.reminderEnabled
+            )
+            _syncMessage.value = if (res.isSuccess) {
+                "Proyek '${entity.name}' tersimpan & pengingat tenggat dijadwalkan."
+            } else {
+                "Tersimpan lokal (mode offline); akan disinkronkan otomatis."
+            }
+        }
+    }
+
+    fun updateProjectProgress(context: Context, project: ProjectEntity, newProgress: Long, reminderEnabled: Boolean) {
+        viewModelScope.launch {
+            val updated = project.copy(
+                progressPercent = newProgress.coerceIn(0L, 100L),
+                reminderEnabled = reminderEnabled
+            )
+            repository.saveProject(updated)
+            DeadlineReminderScheduler.scheduleProjectReminders(
+                context = context,
+                projectId = updated.id,
+                projectName = updated.name,
+                deadlineEpochMs = updated.deadlineEpochMs,
+                progressPercent = updated.progressPercent,
+                enabled = updated.reminderEnabled
+            )
+        }
+    }
+
+    fun saveConcreteCalculationToProject(addToRab: Boolean) {
+        val result = concreteResult.value
+        val input = concreteInput.value
+        val projectId = activeProject.value?.id ?: "general"
+        viewModelScope.launch {
+            val calc = CalculationEntity(
+                id = "calc_${UUID.randomUUID().toString().take(10)}",
+                userId = currentUserId,
+                projectId = projectId,
+                calcType = input.elementType.code,
+                title = result.title.ifBlank { input.elementType.label },
+                sniCode = result.sniReference,
+                inputSummary = "${input.widthMm.toInt()}x${input.heightMm.toInt()}mm, L=${input.spanM}m, fc'=${input.fcMpa}MPa, fy=${input.fyMpa}MPa",
+                resultSummary = "${result.reinforcementRecommendation} | ${result.stirrupRecommendation}",
+                safetyRatio = result.safetyRatio,
+                status = result.status,
+                estimatedCostIdr = result.estimatedCostIdr,
+                syncStatus = "PENDING",
+                updatedAtMs = System.currentTimeMillis()
+            )
+            repository.saveCalculation(calc)
+            if (addToRab) {
+                repository.saveTransaction(
+                    TransactionEntity(
+                        id = "tx_${UUID.randomUUID().toString().take(10)}",
+                        userId = currentUserId,
+                        projectId = projectId,
+                        title = "RAB Struktur: ${calc.title}",
+                        txType = "RAB_ESTIMATE",
+                        category = "MATERIAL",
+                        amountIdr = result.estimatedCostIdr,
+                        dateEpochMs = System.currentTimeMillis(),
+                        notes = "${calc.sniCode} (${calc.status})",
+                        syncStatus = "PENDING",
+                        updatedAtMs = System.currentTimeMillis()
+                    )
+                )
+            }
+            _syncMessage.value = "Kalkulasi beton SNI tersimpan${if (addToRab) " & ditambahkan ke RAB" else ""}."
+        }
+    }
+
+    fun saveSteelCalculationToProject(addToRab: Boolean) {
+        val result = steelResult.value
+        val input = steelInput.value
+        val projectId = activeProject.value?.id ?: "general"
+        viewModelScope.launch {
+            val calc = CalculationEntity(
+                id = "calc_${UUID.randomUUID().toString().take(10)}",
+                userId = currentUserId,
+                projectId = projectId,
+                calcType = if (input.mode.name == "BEAM") "STEEL_BEAM" else "STEEL_COLUMN",
+                title = "${result.title} (${result.profileName})",
+                sniCode = result.sniReference,
+                inputSummary = "${result.profileName}, ${result.gradeName}, L=${input.spanM}m",
+                resultSummary = "${result.capacityLabel} | ${result.boltRecommendation}",
+                safetyRatio = result.safetyRatio,
+                status = result.status,
+                estimatedCostIdr = result.estimatedCostIdr,
+                syncStatus = "PENDING",
+                updatedAtMs = System.currentTimeMillis()
+            )
+            repository.saveCalculation(calc)
+            if (addToRab) {
+                repository.saveTransaction(
+                    TransactionEntity(
+                        id = "tx_${UUID.randomUUID().toString().take(10)}",
+                        userId = currentUserId,
+                        projectId = projectId,
+                        title = "RAB Baja: ${calc.title}",
+                        txType = "RAB_ESTIMATE",
+                        category = "MATERIAL",
+                        amountIdr = result.estimatedCostIdr,
+                        dateEpochMs = System.currentTimeMillis(),
+                        notes = "${calc.sniCode} (${calc.status})",
+                        syncStatus = "PENDING",
+                        updatedAtMs = System.currentTimeMillis()
+                    )
+                )
+            }
+            _syncMessage.value = "Kalkulasi baja SNI 1729 tersimpan${if (addToRab) " & ditambahkan ke RAB" else ""}."
+        }
+    }
+
+    fun deleteCalculation(calcId: String) {
+        viewModelScope.launch {
+            repository.deleteCalculation(currentUserId, calcId)
+        }
+    }
+
+    fun saveMaterial(
+        existingId: String?,
+        code: String,
+        name: String,
+        category: String,
+        unit: String,
+        unitPriceIdr: Double,
+        region: String,
+        sniSpec: String,
+        carbonKgPerUnit: Double
+    ) {
+        viewModelScope.launch {
+            val entity = MaterialEntity(
+                id = existingId ?: "mat_${UUID.randomUUID().toString().take(10)}",
+                userId = currentUserId,
+                code = code.trim().ifBlank { "MAT-CUSTOM" }.take(40),
+                name = name.trim().take(120),
+                category = category,
+                unit = unit.trim().ifBlank { "unit" }.take(20),
+                unitPriceIdr = unitPriceIdr.coerceAtLeast(0.0),
+                region = region.trim().ifBlank { "Nasional" }.take(60),
+                sniSpec = sniSpec.trim().ifBlank { "SNI" }.take(80),
+                carbonKgPerUnit = carbonKgPerUnit.coerceAtLeast(0.0),
+                syncStatus = "PENDING",
+                updatedAtMs = System.currentTimeMillis()
+            )
+            repository.saveMaterial(entity)
+            _syncMessage.value = "Database material '${entity.name}' diperbarui."
+        }
+    }
+
+    fun refreshPeriodicMaterialPrices(regionName: String, indexMultiplier: Double) {
+        viewModelScope.launch {
+            val current = materials.value
+            val updated = current.map { m ->
+                m.copy(
+                    unitPriceIdr = (m.unitPriceIdr * indexMultiplier).toLong().toDouble(),
+                    region = regionName
+                )
+            }
+            repository.updateMaterialsBatch(updated)
+            _syncMessage.value = "Database harga material diperbarui untuk wilayah $regionName (Indeks ${indexMultiplier}x)."
+        }
+    }
+
+    fun saveTransaction(
+        title: String,
+        txType: String,
+        category: String,
+        amountIdr: Double,
+        notes: String?
+    ) {
+        val projectId = activeProject.value?.id ?: "general"
+        viewModelScope.launch {
+            val entity = TransactionEntity(
+                id = "tx_${UUID.randomUUID().toString().take(10)}",
+                userId = currentUserId,
+                projectId = projectId,
+                title = title.trim().take(120),
+                txType = txType,
+                category = category,
+                amountIdr = amountIdr.coerceAtLeast(0.0),
+                dateEpochMs = System.currentTimeMillis(),
+                notes = notes?.take(300),
+                syncStatus = "PENDING",
+                updatedAtMs = System.currentTimeMillis()
+            )
+            repository.saveTransaction(entity)
+            _syncMessage.value = "Transaksi keuangan tercatat."
+        }
+    }
+
+    fun deleteTransaction(txId: String) {
+        viewModelScope.launch {
+            repository.deleteTransaction(currentUserId, txId)
+        }
+    }
+
+    fun analyzeFloorPlan(
+        bitmap: Bitmap,
+        floors: Int,
+        seismicZone: String,
+        targetAreaSqm: Double,
+        location: String
+    ) {
+        viewModelScope.launch {
+            _floorPlanAiState.value = AiUiState.Loading
+            try {
+                val result = aiRepository.analyzeFloorPlanAndProposeDesigns(
+                    bitmap = bitmap,
+                    floors = floors,
+                    seismicZone = seismicZone,
+                    targetAreaSqm = targetAreaSqm,
+                    location = location
+                )
+                val projId = activeProject.value?.id ?: "general"
+                val entities = result.options.mapIndexed { idx, opt ->
+                    FloorDesignEntity(
+                        id = "des_${projId}_$idx",
+                        userId = currentUserId,
+                        projectId = projId,
+                        designName = opt.designName,
+                        structuralSystem = opt.structuralSystem,
+                        columnGrid = opt.columnGrid,
+                        beamDimension = opt.beamDimension,
+                        estimatedCostIdr = opt.estimatedCostIdr,
+                        durationWeeks = opt.durationWeeks.toLong(),
+                        greenScore = opt.greenScore.toLong(),
+                        selected = idx == 0,
+                        summary = opt.summary,
+                        syncStatus = "PENDING",
+                        updatedAtMs = System.currentTimeMillis()
+                    )
+                }
+                repository.saveFloorDesigns(entities)
+                _floorPlanAiState.value = AiUiState.Success(result)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Floor plan AI analysis timed out", e)
+                _floorPlanAiState.value = AiUiState.Error("Analisis denah melebihi batas waktu. Coba lagi saat koneksi stabil.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Floor plan AI analysis failed", e)
+                _floorPlanAiState.value = AiUiState.Error(e.localizedMessage ?: "Gagal menganalisis denah.")
+            }
+        }
+    }
+
+    fun selectFloorDesignOption(option: FloorDesignEntity) {
+        viewModelScope.launch {
+            val all = floorDesigns.value.map {
+                it.copy(selected = it.id == option.id)
+            }
+            repository.saveFloorDesigns(all)
+            val proj = activeProject.value
+            if (proj != null) {
+                repository.saveProject(
+                    proj.copy(
+                        activeDesignOption = option.designName,
+                        budgetPlanIdr = option.estimatedCostIdr
+                    )
+                )
+            }
+            _syncMessage.value = "Desain '${option.designName}' diterapkan ke proyek & simulasi 7D!"
+        }
+    }
+
+    fun request7DBimAiInsights() {
+        val proj = activeProject.value
+        viewModelScope.launch {
+            _bim7dAiState.value = AiUiState.Loading
+            try {
+                val insight = aiRepository.generate7DBimInsights(
+                    projectName = proj?.name ?: "Gedung Standar SNI",
+                    location = proj?.location ?: "Jakarta",
+                    buildingType = proj?.buildingType ?: "RESIDENTIAL",
+                    floors = (proj?.floors ?: 2L).toInt(),
+                    areaSqm = proj?.areaSqm ?: 160.0,
+                    seismicZone = proj?.seismicZone ?: "KDS_D",
+                    activeSystem = proj?.activeDesignOption ?: "Beton Bertulang SNI 2847:2019"
+                )
+                _bim7dAiState.value = AiUiState.Success(insight)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "7D BIM AI insight timed out", e)
+                _bim7dAiState.value = AiUiState.Error("Permintaan optimasi 7D habis waktu. Coba lagi.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "7D BIM AI insight failed", e)
+                _bim7dAiState.value = AiUiState.Error(e.localizedMessage ?: "Gagal memuat analisis AI 7D.")
+            }
+        }
+    }
+
+    fun updateFullDesignInput(updater: (FullDesignInput) -> FullDesignInput) {
+        _fullDesignInput.value = updater(_fullDesignInput.value)
+    }
+
+    fun applyFullDesignAndRabToProject(context: Context) {
+        val design = fullDesignResult.value
+        val inp = design.input
+        viewModelScope.launch {
+            val existingProj = activeProject.value
+            val projectId = existingProj?.id ?: "proj_${UUID.randomUUID().toString().take(10)}"
+            val deadlineMs = existingProj?.deadlineEpochMs
+                ?: (System.currentTimeMillis() + design.estimatedDurationWeeks * 7L * 86_400_000L)
+
+            val projectEntity = ProjectEntity(
+                id = projectId,
+                userId = currentUserId,
+                name = inp.projectName.trim().ifBlank { "Desain Bangunan SNI" }.take(120),
+                location = inp.location.trim().ifBlank { "Indonesia" }.take(120),
+                buildingType = inp.buildingFunction.name,
+                seismicZone = inp.seismicZone,
+                floors = inp.floors.toLong().coerceIn(1L, 100L),
+                areaSqm = design.totalBuildingAreaSqm.coerceIn(1.0, 1_000_000.0),
+                budgetPlanIdr = design.grandTotalIdr,
+                progressPercent = existingProj?.progressPercent ?: 15L,
+                deadlineEpochMs = deadlineMs,
+                reminderEnabled = existingProj?.reminderEnabled ?: true,
+                activeDesignOption = "${inp.structuralSystem.label} (${inp.roofType.label})".take(120),
+                syncStatus = "PENDING",
+                updatedAtMs = System.currentTimeMillis()
+            )
+            repository.saveProject(projectEntity)
+            _selectedProjectId.value = projectId
+
+            DeadlineReminderScheduler.scheduleProjectReminders(
+                context = context,
+                projectId = projectId,
+                projectName = projectEntity.name,
+                deadlineEpochMs = projectEntity.deadlineEpochMs,
+                progressPercent = projectEntity.progressPercent,
+                enabled = projectEntity.reminderEnabled
+            )
+
+            // Persist all 4 SNI structural elements
+            design.structuralElements.forEachIndexed { idx, el ->
+                val calcType = when {
+                    el.category.contains("Pondasi", ignoreCase = true) -> "FOOTING"
+                    el.category.contains("Pelat", ignoreCase = true) -> "CONCRETE_SLAB"
+                    el.category.contains("Kolom", ignoreCase = true) && inp.structuralSystem == DesignStructuralSystem.BAJA_WF -> "STEEL_COLUMN"
+                    el.category.contains("Balok", ignoreCase = true) && inp.structuralSystem != DesignStructuralSystem.BETON_SRPM -> "STEEL_BEAM"
+                    el.category.contains("Kolom", ignoreCase = true) -> "CONCRETE_COLUMN"
+                    else -> "CONCRETE_BEAM"
+                }
+                repository.saveCalculation(
+                    CalculationEntity(
+                        id = "calc_${projectId}_des_$idx",
+                        userId = currentUserId,
+                        projectId = projectId,
+                        calcType = calcType,
+                        title = el.elementTitle.take(120),
+                        sniCode = el.sniCode.take(60),
+                        inputSummary = "${inp.floors} Lt, Tapak ${design.footprintSqm.toInt()}m², ${el.dimensionOrProfile}".take(600),
+                        resultSummary = el.reinforcementOrConnection.take(600),
+                        safetyRatio = el.safetyRatio.coerceIn(0.0, 100.0),
+                        status = el.status,
+                        estimatedCostIdr = el.unitCostIdr.coerceAtLeast(0.0),
+                        syncStatus = "PENDING",
+                        updatedAtMs = System.currentTimeMillis()
+                    )
+                )
+            }
+
+            // Persist division-grouped RAB estimates to Financial Ledger (conforming to firestore.rules)
+            val grouped = design.rabItems.groupBy { it.divisionCode to it.divisionName }
+            grouped.entries.forEachIndexed { idx, (divKey, items) ->
+                val divTotal = items.sumOf { it.totalPriceIdr }
+                repository.saveTransaction(
+                    TransactionEntity(
+                        id = "tx_rab_${projectId}_${divKey.first}_$idx",
+                        userId = currentUserId,
+                        projectId = projectId,
+                        title = "RAB Div.${divKey.first}: ${divKey.second}".take(120),
+                        txType = "RAB_ESTIMATE",
+                        category = "MATERIAL",
+                        amountIdr = divTotal,
+                        dateEpochMs = System.currentTimeMillis(),
+                        notes = "${items.size} item AHSP Permen PUPR 8/2023 (${inp.projectName})".take(300),
+                        syncStatus = "PENDING",
+                        updatedAtMs = System.currentTimeMillis()
+                    )
+                )
+            }
+
+            // Also save Overhead + PPN 11% entry so ledger matches Grand Total RAB
+            repository.saveTransaction(
+                TransactionEntity(
+                    id = "tx_rab_${projectId}_TAX",
+                    userId = currentUserId,
+                    projectId = projectId,
+                    title = "RAB Jasa Kontraktor (10%) & PPN (11%)".take(120),
+                    txType = "RAB_ESTIMATE",
+                    category = "PERIZINAN",
+                    amountIdr = design.overheadProfit10Idr + design.ppn11Idr,
+                    dateEpochMs = System.currentTimeMillis(),
+                    notes = "Overhead & Profit + PPN 11% dari desain SNI".take(300),
+                    syncStatus = "PENDING",
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            )
+
+            _syncMessage.value = "Desain SNI & RAB lengkap (${design.rabItems.size} item) tersimpan ke proyek '${projectEntity.name}'!"
+        }
+    }
+
+    fun activeGeometrySpec(): BuildingGeometrySpec {
+        val design = fullDesignResult.value
+        val proj = activeProject.value
+        return if (proj != null && proj.name != design.input.projectName) {
+            design.geometrySpec.copy(
+                projectName = proj.name,
+                floors = proj.floors.toInt().coerceIn(1, 8),
+                totalAreaSqm = proj.areaSqm
+            )
+        } else {
+            design.geometrySpec
+        }
+    }
+
+    fun requestPhotorealisticRender(
+        atmosphere: AtmospherePreset,
+        cameraMode: CameraPathMode
+    ) {
+        val spec = activeGeometrySpec()
+        viewModelScope.launch {
+            _photorealisticRenderState.value = AiUiState.Loading
+            try {
+                val bmp = aiRepository.generatePhotorealisticRender(
+                    spec = spec,
+                    atmosphere = atmosphere,
+                    cameraAngleLabel = cameraMode.label
+                )
+                _photorealisticRenderState.value = AiUiState.Success(bmp)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "AI photorealistic render timed out", e)
+                _photorealisticRenderState.value = AiUiState.Error("Render fotorealistis AI melebihi batas waktu (60 detik). Coba lagi.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI photorealistic render failed", e)
+                _photorealisticRenderState.value = AiUiState.Error(
+                    e.localizedMessage ?: "Render fotorealistis AI gagal. Pastikan billing & App Check aktif."
+                )
+            }
+        }
+    }
+
+    fun exportWalkthroughVideo(
+        context: Context,
+        atmosphere: AtmospherePreset,
+        cameraMode: CameraPathMode,
+        sunAzimuthDeg: Float
+    ) {
+        val spec = activeGeometrySpec()
+        val aiBitmap = (photorealisticRenderState.value as? AiUiState.Success)?.data
+        viewModelScope.launch {
+            _videoExportState.value = VideoExportUiState.Encoding(0.02f)
+            try {
+                val uri = RealVideoExporter.exportWalkthroughMp4(
+                    context = context,
+                    spec = spec,
+                    atmosphere = atmosphere,
+                    cameraMode = cameraMode,
+                    sunAzimuthDeg = sunAzimuthDeg,
+                    aiRenderBitmap = aiBitmap,
+                    onProgress = { prog ->
+                        _videoExportState.value = VideoExportUiState.Encoding(prog)
+                    }
+                )
+                _videoExportState.value = VideoExportUiState.Success(uri)
+                _syncMessage.value = "Video walkthrough MP4 berhasil dirender & siap dibagikan!"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Video walkthrough export failed", e)
+                _videoExportState.value = VideoExportUiState.Error(
+                    e.localizedMessage ?: "Gagal merender video MP4 pada perangkat ini."
+                )
+            }
+        }
+    }
+}

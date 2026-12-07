@@ -1,0 +1,6 @@
+{
+  "name": "SipilNusa",
+  "description": "Aplikasi perhitungan teknik sipil berstandar SNI dengan analisis denah AI, kalkulasi beton & baja, RAB, simulasi 7D, ekspor PDF/Excel, mode offline, dan sinkronisasi cloud.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

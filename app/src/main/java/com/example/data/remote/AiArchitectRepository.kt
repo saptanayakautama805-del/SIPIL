@@ -1,0 +1,312 @@
+package com.example.data.remote
+
+import android.graphics.Bitmap
+import android.util.Log
+import com.example.domain.AtmospherePreset
+import com.example.domain.BuildingGeometrySpec
+import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.AspectRatio
+import com.google.firebase.ai.type.ImageConfig
+import com.google.firebase.ai.type.ImagePart
+import com.google.firebase.ai.type.ImageSize
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ResponseModality
+import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+
+data class GeneratedDesignProposal(
+    val designName: String,
+    val structuralSystem: String,
+    val columnGrid: String,
+    val beamDimension: String,
+    val estimatedCostIdr: Double,
+    val durationWeeks: Int,
+    val greenScore: Int,
+    val summary: String
+)
+
+data class FloorPlanAnalysisResult(
+    val detectedAreaSqm: Double,
+    val detectedRooms: String,
+    val options: List<GeneratedDesignProposal>
+)
+
+data class Bim7DAiInsight(
+    val carbonStrategy: String,
+    val energyEfficiencyTip: String,
+    val scheduleOptimization: String,
+    val lifecycleMaintenanceNote: String
+)
+
+class AiArchitectRepository {
+
+    companion object {
+        private const val TAG = "AiArchitectRepo"
+        private const val PRIMARY_TIMEOUT_MS = 25_000L
+        private const val FALLBACK_TIMEOUT_MS = 35_000L
+        private val TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
+        private val NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
+        private val TRANSIENT_PHRASES = listOf(
+            "unavailable", "overloaded", "high demand", "resource exhausted",
+            "resource_exhausted", "quota", "rate limit", "too many requests", "deadline exceeded"
+        )
+    }
+
+    private val floorPlanSchema = Schema.obj(
+        properties = mapOf(
+            "detectedAreaSqm" to Schema.double(description = "Perkiraan luas total bangunan dalam m2"),
+            "detectedRooms" to Schema.string(description = "Ringkasan ruangan yang terdeteksi dari denah"),
+            "options" to Schema.array(
+                description = "3 alternatif desain struktur dan arsitektur yang siap dipilih pengguna",
+                items = Schema.obj(
+                    properties = mapOf(
+                        "designName" to Schema.string(description = "Nama opsi desain misal Opsi A: Beton Konvensional SNI"),
+                        "structuralSystem" to Schema.string(description = "Sistem struktur SNI misal SRPMK SNI 2847:2019 atau Baja WF SNI 1729:2020"),
+                        "columnGrid" to Schema.string(description = "Rekomendasi jarak grid dan ukuran kolom misal 4.5m x 5.0m (K1 350x350)"),
+                        "beamDimension" to Schema.string(description = "Rekomendasi dimensi balok induk dan anak"),
+                        "estimatedCostIdr" to Schema.double(description = "Estimasi total biaya struktur & arsitektur dalam Rupiah"),
+                        "durationWeeks" to Schema.integer(description = "Estimasi durasi konstruksi dalam minggu"),
+                        "greenScore" to Schema.integer(description = "Skor efisiensi energi & 6D keberlanjutan 0-100"),
+                        "summary" to Schema.string(description = "Penjelasan ringkas kelebihan desain dan kesesuaian SNI")
+                    )
+                )
+            )
+        )
+    )
+
+    private val bim7dSchema = Schema.obj(
+        properties = mapOf(
+            "carbonStrategy" to Schema.string(description = "Strategi reduksi emisi karbon 6D material bangunan"),
+            "energyEfficiencyTip" to Schema.string(description = "Optimasi energi termal & pencahayaan alami bangunan"),
+            "scheduleOptimization" to Schema.string(description = "Rekomendasi percepatan alur konstruksi 4D"),
+            "lifecycleMaintenanceNote" to Schema.string(description = "Rekomendasi pemeliharaan fasilitas 7D jangka panjang")
+        )
+    )
+
+    private fun floorPlanConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = floorPlanSchema
+        maxOutputTokens = 4096
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private fun bim7dConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = bim7dSchema
+        maxOutputTokens = 4096
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primaryFloorPlanModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = floorPlanConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackFloorPlanModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = floorPlanConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private val primaryBimModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = bim7dConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackBimModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = bim7dConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private val imageRenderModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-nano-banana-2.1",
+            generationConfig = generationConfig {
+                responseModalities = listOf(ResponseModality.IMAGE)
+                imageConfig = ImageConfig.builder()
+                    .setAspectRatio(AspectRatio.LANDSCAPE_16x9)
+                    .setImageSize(ImageSize.SIZE_1K)
+                    .build()
+            }
+        )
+    }
+
+    private fun isTransientError(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) return true
+        if (e is ServerException) {
+            val msg = e.message.orEmpty().lowercase()
+            if ("app check" in msg || NON_TRANSIENT_HTTP_REGEX.containsMatchIn(msg)) return false
+            return TRANSIENT_HTTP_REGEX.containsMatchIn(msg) || TRANSIENT_PHRASES.any { it in msg }
+        }
+        return false
+    }
+
+    private suspend fun <T> runWithFallback(
+        primary: GenerativeModel,
+        fallback: GenerativeModel,
+        block: suspend (GenerativeModel) -> T
+    ): T {
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary model timed out, falling back", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientError(e)) throw e
+            Log.w(TAG, "Primary model hit transient failure, falling back", e)
+        }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+    }
+
+    private fun scaleBitmapSafely(bitmap: Bitmap, maxDim: Int = 1024): Bitmap {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= maxDim && h <= maxDim) return bitmap
+        val ratio = minOf(maxDim.toFloat() / w, maxDim.toFloat() / h)
+        return Bitmap.createScaledBitmap(
+            bitmap,
+            (w * ratio).toInt().coerceAtLeast(1),
+            (h * ratio).toInt().coerceAtLeast(1),
+            true
+        )
+    }
+
+    suspend fun analyzeFloorPlanAndProposeDesigns(
+        bitmap: Bitmap,
+        floors: Int,
+        seismicZone: String,
+        targetAreaSqm: Double,
+        location: String
+    ): FloorPlanAnalysisResult {
+        val scaledBitmap = scaleBitmapSafely(bitmap)
+        val prompt = content {
+            image(scaledBitmap)
+            text(
+                """
+                Anda adalah Insinyur Struktur & Arsitek Senior Indonesia bersertifikat SKK.
+                Analisis gambar denah bangunan ini untuk proyek di $location, jumlah lantai: $floors,
+                zona gempa: $seismicZone (SNI 1726:2019), perkiraan luas referensi: $targetAreaSqm m2.
+                Buat TEPAT 3 alternatif desain yang siap dipilih pengguna:
+                1) Opsi A: Desain Ekonomis Beton Bertulang SNI 2847:2019
+                2) Opsi B: Desain Struktur Baja / Komposit Bentang Lebar SNI 1729:2020
+                3) Opsi C: Desain Tahan Gempa SRPMK & Material Hijau Efisien Energi
+                Berikan angka biaya dalam Rupiah (IDR) yang realistis sesuai standar konstruksi Indonesia dan durasi dalam minggu.
+                Semua teks dalam Bahasa Indonesia yang jelas dan teknis.
+                """.trimIndent()
+            )
+        }
+
+        val jsonText = runWithFallback(primaryFloorPlanModel, fallbackFloorPlanModel) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                sb.append(chunk.text.orEmpty())
+            }
+            sb.toString()
+        }
+
+        val json = JSONObject(jsonText)
+        val area = json.optDouble("detectedAreaSqm", targetAreaSqm)
+        val rooms = json.optString("detectedRooms", "Ruang utama, kamar, servis")
+        val arr = json.getJSONArray("options")
+        val list = (0 until arr.length()).map { idx ->
+            val o = arr.getJSONObject(idx)
+            GeneratedDesignProposal(
+                designName = o.optString("designName", "Opsi ${idx + 1}"),
+                structuralSystem = o.optString("structuralSystem", "SNI 2847:2019"),
+                columnGrid = o.optString("columnGrid", "4.0m x 4.0m"),
+                beamDimension = o.optString("beamDimension", "250x500 mm"),
+                estimatedCostIdr = o.optDouble("estimatedCostIdr", area * 5_500_000.0),
+                durationWeeks = o.optInt("durationWeeks", 24).coerceIn(4, 260),
+                greenScore = o.optInt("greenScore", 75).coerceIn(10, 100),
+                summary = o.optString("summary", "")
+            )
+        }
+        return FloorPlanAnalysisResult(area, rooms, list)
+    }
+
+    suspend fun generate7DBimInsights(
+        projectName: String,
+        location: String,
+        buildingType: String,
+        floors: Int,
+        areaSqm: Double,
+        seismicZone: String,
+        activeSystem: String
+    ): Bim7DAiInsight {
+        val prompt = """
+            Anda adalah Konsultan Arsitek BIM 7D Indonesia.
+            Evaluasi proyek: "$projectName" di $location ($buildingType, $floors lantai, luas $areaSqm m2, zona $seismicZone, sistem struktur: $activeSystem).
+            Berikan rekomendasi konkret dan ringkas dalam Bahasa Indonesia untuk optimasi BIM 4D (jadwal), 6D (karbon & energi), dan 7D (pemeliharaan siklus hidup bangunan).
+        """.trimIndent()
+
+        val jsonText = runWithFallback(primaryBimModel, fallbackBimModel) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                sb.append(chunk.text.orEmpty())
+            }
+            sb.toString()
+        }
+
+        val json = JSONObject(jsonText)
+        return Bim7DAiInsight(
+            carbonStrategy = json.optString("carbonStrategy", ""),
+            energyEfficiencyTip = json.optString("energyEfficiencyTip", ""),
+            scheduleOptimization = json.optString("scheduleOptimization", ""),
+            lifecycleMaintenanceNote = json.optString("lifecycleMaintenanceNote", "")
+        )
+    }
+
+    suspend fun generatePhotorealisticRender(
+        spec: BuildingGeometrySpec,
+        atmosphere: AtmospherePreset,
+        cameraAngleLabel: String
+    ): Bitmap {
+        val atmosphereDesc = when (atmosphere) {
+            AtmospherePreset.CERAH_PAGI -> "crisp tropical morning sunlight, clear blue sky, soft realistic shadows, lush palm trees, sparkling reflecting pool"
+            AtmospherePreset.GOLDEN_HOUR -> "dramatic warm golden hour sunset lighting, amber sky reflections on floor-to-ceiling architectural glass, long cinematic shadows"
+            AtmospherePreset.MALAM_ARSITEKTURAL -> "architectural twilight night photography, deep indigo sky, warm glowing interior LED lighting visible through glass windows, recessed landscape uplights, water reflection"
+            AtmospherePreset.HUJAN_TROPIS -> "tropical rainy afternoon mood, wet glossy stone terrace reflecting warm interior light, misty overcast atmosphere, lush wet greenery"
+        }
+        val prompt = """
+            Photorealistic Lumion 3D architectural exterior visualization of a modern Indonesian ${spec.floors}-story building named "${spec.projectName}",
+            ${spec.widthM.toInt()}m wide by ${spec.depthM.toInt()}m deep (${spec.totalAreaSqm.toInt()} sqm),
+            structural frame using ${spec.structuralSystem.label}, ${spec.roofType.label}, ${spec.wallMaterial.label}.
+            Camera angle: $cameraAngleLabel, eye-level architectural photography, 24mm tilt-shift lens, ultra-detailed PBR concrete, natural timber soffit, glass mullions, manicured tropical garden, realistic global illumination, $atmosphereDesc.
+            No text, no watermarks, no UI overlays.
+        """.trimIndent()
+
+        return withTimeout(60_000L) {
+            val response = imageRenderModel.generateContent(prompt)
+            response.candidates.firstOrNull()?.content?.parts
+                ?.filterIsInstance<ImagePart>()
+                ?.firstOrNull()?.image
+                ?: throw IllegalStateException("Model gambar AI tidak mengembalikan frame render.")
+        }
+    }
+}

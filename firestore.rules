@@ -1,0 +1,194 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isNonNegNumber(v) {
+      return (v is int || v is float) && v >= 0;
+    }
+
+    function isPosNumber(v) {
+      return (v is int || v is float) && v > 0;
+    }
+
+    function isValidCivilProject(data, userId) {
+      return data.userId == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.location is string && data.location.size() >= 1 && data.location.size() <= 120 &&
+        data.buildingType in ['RESIDENTIAL', 'COMMERCIAL', 'INDUSTRIAL', 'INFRASTRUCTURE'] &&
+        data.seismicZone in ['KDS_A', 'KDS_B', 'KDS_C', 'KDS_D', 'KDS_E'] &&
+        data.floors is int && data.floors >= 1 && data.floors <= 100 &&
+        isPosNumber(data.areaSqm) && data.areaSqm <= 1000000 &&
+        isNonNegNumber(data.budgetPlanIdr) &&
+        data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100 &&
+        data.deadlineEpochMs is int && data.deadlineEpochMs > 0 &&
+        data.reminderEnabled is bool &&
+        (!('activeDesignOption' in data) || (data.activeDesignOption is string && data.activeDesignOption.size() <= 120));
+    }
+
+    function isValidStructuralCalculation(data, userId) {
+      return data.userId == userId &&
+        data.projectId is string && data.projectId.size() >= 1 && data.projectId.size() <= 128 &&
+        data.calcType in ['CONCRETE_BEAM', 'CONCRETE_COLUMN', 'CONCRETE_SLAB', 'FOOTING', 'STEEL_BEAM', 'STEEL_COLUMN'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.sniCode is string && data.sniCode.size() >= 1 && data.sniCode.size() <= 60 &&
+        data.inputSummary is string && data.inputSummary.size() >= 1 && data.inputSummary.size() <= 600 &&
+        data.resultSummary is string && data.resultSummary.size() >= 1 && data.resultSummary.size() <= 600 &&
+        isNonNegNumber(data.safetyRatio) && data.safetyRatio <= 100 &&
+        data.status in ['AMAN', 'PERHATIAN', 'TIDAK_AMAN'] &&
+        isNonNegNumber(data.estimatedCostIdr);
+    }
+
+    function isValidMaterialItem(data, userId) {
+      return data.userId == userId &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 40 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.category in ['BETON', 'BAJA', 'TULANGAN', 'DINDING', 'FINISHING', 'UPAH'] &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 20 &&
+        isNonNegNumber(data.unitPriceIdr) &&
+        data.region is string && data.region.size() >= 1 && data.region.size() <= 60 &&
+        data.sniSpec is string && data.sniSpec.size() >= 1 && data.sniSpec.size() <= 80 &&
+        isNonNegNumber(data.carbonKgPerUnit);
+    }
+
+    function isValidFinancialTransaction(data, userId) {
+      return data.userId == userId &&
+        data.projectId is string && data.projectId.size() >= 1 && data.projectId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.txType in ['INCOME', 'EXPENSE', 'RAB_ESTIMATE'] &&
+        data.category in ['MATERIAL', 'UPAH', 'ALAT', 'TERMIN', 'PERIZINAN'] &&
+        isNonNegNumber(data.amountIdr) &&
+        data.dateEpochMs is int && data.dateEpochMs > 0 &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 300));
+    }
+
+    function isValidFloorDesignOption(data, userId) {
+      return data.userId == userId &&
+        data.projectId is string && data.projectId.size() >= 1 && data.projectId.size() <= 128 &&
+        data.designName is string && data.designName.size() >= 1 && data.designName.size() <= 120 &&
+        data.structuralSystem is string && data.structuralSystem.size() >= 1 && data.structuralSystem.size() <= 120 &&
+        data.columnGrid is string && data.columnGrid.size() >= 1 && data.columnGrid.size() <= 120 &&
+        data.beamDimension is string && data.beamDimension.size() >= 1 && data.beamDimension.size() <= 80 &&
+        isNonNegNumber(data.estimatedCostIdr) &&
+        data.durationWeeks is int && data.durationWeeks >= 1 && data.durationWeeks <= 520 &&
+        data.greenScore is int && data.greenScore >= 0 && data.greenScore <= 100 &&
+        data.selected is bool &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 600;
+    }
+
+    match /users/{userId} {
+      match /projects/{projectId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(projectId);
+        allow create: if isOwner(userId) && isValidId(projectId) &&
+          incoming().keys().hasAll(['userId', 'name', 'location', 'buildingType', 'seismicZone', 'floors', 'areaSqm', 'budgetPlanIdr', 'progressPercent', 'deadlineEpochMs', 'reminderEnabled', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'name', 'location', 'buildingType', 'seismicZone', 'floors', 'areaSqm', 'budgetPlanIdr', 'progressPercent', 'deadlineEpochMs', 'reminderEnabled', 'activeDesignOption', 'createdAt', 'updatedAt']) &&
+          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+          isValidCivilProject(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(projectId) &&
+          isValidCivilProject(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'location', 'buildingType', 'seismicZone', 'floors', 'areaSqm', 'budgetPlanIdr', 'progressPercent', 'deadlineEpochMs', 'reminderEnabled', 'activeDesignOption', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(projectId);
+      }
+
+      match /calculations/{calcId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(calcId);
+        allow create: if isOwner(userId) && isValidId(calcId) &&
+          incoming().keys().hasAll(['userId', 'projectId', 'calcType', 'title', 'sniCode', 'inputSummary', 'resultSummary', 'safetyRatio', 'status', 'estimatedCostIdr', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'projectId', 'calcType', 'title', 'sniCode', 'inputSummary', 'resultSummary', 'safetyRatio', 'status', 'estimatedCostIdr', 'createdAt', 'updatedAt']) &&
+          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+          isValidStructuralCalculation(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(calcId) &&
+          isValidStructuralCalculation(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['projectId', 'calcType', 'title', 'sniCode', 'inputSummary', 'resultSummary', 'safetyRatio', 'status', 'estimatedCostIdr', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(calcId);
+      }
+
+      match /materials/{materialId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(materialId);
+        allow create: if isOwner(userId) && isValidId(materialId) &&
+          incoming().keys().hasAll(['userId', 'code', 'name', 'category', 'unit', 'unitPriceIdr', 'region', 'sniSpec', 'carbonKgPerUnit', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'code', 'name', 'category', 'unit', 'unitPriceIdr', 'region', 'sniSpec', 'carbonKgPerUnit', 'createdAt', 'updatedAt']) &&
+          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+          isValidMaterialItem(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(materialId) &&
+          isValidMaterialItem(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'category', 'unit', 'unitPriceIdr', 'region', 'sniSpec', 'carbonKgPerUnit', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(materialId);
+      }
+
+      match /transactions/{txId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(txId);
+        allow create: if isOwner(userId) && isValidId(txId) &&
+          incoming().keys().hasAll(['userId', 'projectId', 'title', 'txType', 'category', 'amountIdr', 'dateEpochMs', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'projectId', 'title', 'txType', 'category', 'amountIdr', 'dateEpochMs', 'notes', 'createdAt', 'updatedAt']) &&
+          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+          isValidFinancialTransaction(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(txId) &&
+          isValidFinancialTransaction(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['projectId', 'title', 'txType', 'category', 'amountIdr', 'dateEpochMs', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(txId);
+      }
+
+      match /floor_designs/{designId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(designId);
+        allow create: if isOwner(userId) && isValidId(designId) &&
+          incoming().keys().hasAll(['userId', 'projectId', 'designName', 'structuralSystem', 'columnGrid', 'beamDimension', 'estimatedCostIdr', 'durationWeeks', 'greenScore', 'selected', 'summary', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'projectId', 'designName', 'structuralSystem', 'columnGrid', 'beamDimension', 'estimatedCostIdr', 'durationWeeks', 'greenScore', 'selected', 'summary', 'createdAt', 'updatedAt']) &&
+          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+          isValidFloorDesignOption(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(designId) &&
+          isValidFloorDesignOption(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['projectId', 'designName', 'structuralSystem', 'columnGrid', 'beamDimension', 'estimatedCostIdr', 'durationWeeks', 'greenScore', 'selected', 'summary', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(designId);
+      }
+    }
+  }
+}

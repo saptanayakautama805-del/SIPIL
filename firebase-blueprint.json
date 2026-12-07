@@ -1,0 +1,126 @@
+{
+  "entities": {
+    "CivilProject": {
+      "title": "CivilProject",
+      "description": "Proyek konstruksi sipil yang disinkronkan antar perangkat",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "UID pemilik proyek" },
+        "name": { "type": "string", "description": "Nama proyek konstruksi" },
+        "location": { "type": "string", "description": "Kota/lokasi proyek" },
+        "buildingType": { "type": "string", "enum": ["RESIDENTIAL", "COMMERCIAL", "INDUSTRIAL", "INFRASTRUCTURE"] },
+        "seismicZone": { "type": "string", "enum": ["KDS_A", "KDS_B", "KDS_C", "KDS_D", "KDS_E"] },
+        "floors": { "type": "integer", "description": "Jumlah lantai" },
+        "areaSqm": { "type": "number", "description": "Luas bangunan (m2)" },
+        "budgetPlanIdr": { "type": "number", "description": "Rencana anggaran biaya (IDR)" },
+        "progressPercent": { "type": "integer", "description": "Progres fisik 0-100%" },
+        "deadlineEpochMs": { "type": "integer", "description": "Tenggat waktu proyek (epoch ms)" },
+        "reminderEnabled": { "type": "boolean", "description": "Aktifkan pengingat deadline otomatis" },
+        "activeDesignOption": { "type": "string", "description": "Nama opsi desain denah terpilih" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "name", "location", "buildingType", "seismicZone", "floors", "areaSqm", "budgetPlanIdr", "progressPercent", "deadlineEpochMs", "reminderEnabled", "createdAt", "updatedAt"]
+    },
+    "StructuralCalculation": {
+      "title": "StructuralCalculation",
+      "description": "Riwayat kalkulasi struktur beton bertulang dan baja berstandar SNI",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "calcType": { "type": "string", "enum": ["CONCRETE_BEAM", "CONCRETE_COLUMN", "CONCRETE_SLAB", "FOOTING", "STEEL_BEAM", "STEEL_COLUMN"] },
+        "title": { "type": "string" },
+        "sniCode": { "type": "string" },
+        "inputSummary": { "type": "string" },
+        "resultSummary": { "type": "string" },
+        "safetyRatio": { "type": "number" },
+        "status": { "type": "string", "enum": ["AMAN", "PERHATIAN", "TIDAK_AMAN"] },
+        "estimatedCostIdr": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "projectId", "calcType", "title", "sniCode", "inputSummary", "resultSummary", "safetyRatio", "status", "estimatedCostIdr", "createdAt", "updatedAt"]
+    },
+    "MaterialItem": {
+      "title": "MaterialItem",
+      "description": "Database material konstruksi yang dapat diperbarui secara berkala",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "code": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string", "enum": ["BETON", "BAJA", "TULANGAN", "DINDING", "FINISHING", "UPAH"] },
+        "unit": { "type": "string" },
+        "unitPriceIdr": { "type": "number" },
+        "region": { "type": "string" },
+        "sniSpec": { "type": "string" },
+        "carbonKgPerUnit": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "code", "name", "category", "unit", "unitPriceIdr", "region", "sniSpec", "carbonKgPerUnit", "createdAt", "updatedAt"]
+    },
+    "FinancialTransaction": {
+      "title": "FinancialTransaction",
+      "description": "Catatan keuangan dan RAB otomatis proyek",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "title": { "type": "string" },
+        "txType": { "type": "string", "enum": ["INCOME", "EXPENSE", "RAB_ESTIMATE"] },
+        "category": { "type": "string", "enum": ["MATERIAL", "UPAH", "ALAT", "TERMIN", "PERIZINAN"] },
+        "amountIdr": { "type": "number" },
+        "dateEpochMs": { "type": "integer" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "projectId", "title", "txType", "category", "amountIdr", "dateEpochMs", "createdAt", "updatedAt"]
+    },
+    "FloorDesignOption": {
+      "title": "FloorDesignOption",
+      "description": "Alternatif desain struktur otomatis dari upload denah",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "designName": { "type": "string" },
+        "structuralSystem": { "type": "string" },
+        "columnGrid": { "type": "string" },
+        "beamDimension": { "type": "string" },
+        "estimatedCostIdr": { "type": "number" },
+        "durationWeeks": { "type": "integer" },
+        "greenScore": { "type": "integer" },
+        "selected": { "type": "boolean" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "projectId", "designName", "structuralSystem", "columnGrid", "beamDimension", "estimatedCostIdr", "durationWeeks", "greenScore", "selected", "summary", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/CivilProject" },
+      "description": "Proyek konstruksi milik pengguna"
+    },
+    "/users/{userId}/calculations/{calcId}": {
+      "schema": { "$ref": "#/entities/StructuralCalculation" },
+      "description": "Kalkulasi struktur beton dan baja SNI milik pengguna"
+    },
+    "/users/{userId}/materials/{materialId}": {
+      "schema": { "$ref": "#/entities/MaterialItem" },
+      "description": "Database harga material konstruksi milik pengguna"
+    },
+    "/users/{userId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/FinancialTransaction" },
+      "description": "Transaksi keuangan dan RAB proyek milik pengguna"
+    },
+    "/users/{userId}/floor_designs/{designId}": {
+      "schema": { "$ref": "#/entities/FloorDesignOption" },
+      "description": "Alternatif desain denah AI milik pengguna"
+    }
+  }
+}
