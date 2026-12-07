@@ -94,18 +94,23 @@ class MainViewModel(
     val manualOfflineMode: StateFlow<Boolean> = repository.connectivity.manualOfflineMode
 
     val projects: StateFlow<List<ProjectEntity>> = repository.observeProjects(currentUserId)
+        .catch { e -> Log.w(TAG, "Recovered projects stream after update", e); emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val calculations: StateFlow<List<CalculationEntity>> = repository.observeCalculations(currentUserId)
+        .catch { e -> Log.w(TAG, "Recovered calculations stream after update", e); emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val materials: StateFlow<List<MaterialEntity>> = repository.observeMaterials(currentUserId)
+        .catch { e -> Log.w(TAG, "Recovered materials stream after update", e); emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val transactions: StateFlow<List<TransactionEntity>> = repository.observeTransactions(currentUserId)
+        .catch { e -> Log.w(TAG, "Recovered transactions stream after update", e); emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val floorDesigns: StateFlow<List<FloorDesignEntity>> = repository.observeFloorDesigns(currentUserId)
+        .catch { e -> Log.w(TAG, "Recovered floor designs stream after update", e); emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     private val _selectedProjectId = MutableStateFlow<String?>(null)

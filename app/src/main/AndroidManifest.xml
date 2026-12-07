@@ -46,6 +46,14 @@
         <receiver
             android:name=".notifications.DeadlineReminderReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".notifications.PackageUpdateReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>
