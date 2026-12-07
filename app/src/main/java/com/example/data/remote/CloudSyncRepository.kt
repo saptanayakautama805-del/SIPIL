@@ -8,6 +8,7 @@ import com.example.data.model.FloorDesignOption
 import com.example.data.model.MaterialItem
 import com.example.data.model.StructuralCalculation
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -20,22 +21,34 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
 class CloudSyncRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val db: FirebaseFirestore?,
+    private val auth: FirebaseAuth?
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        db = if (FirebaseApp.getApps(context.applicationContext).isNotEmpty()) {
+            runCatching {
+                FirebaseFirestore.getInstance(
+                    context.applicationContext.getString(R.string.firestore_database_id)
+                )
+            }.getOrNull()
+        } else null,
+        auth = if (FirebaseApp.getApps(context.applicationContext).isNotEmpty()) {
+            runCatching { Firebase.auth }.getOrNull()
+        } else null
     )
 
+    private fun requireDb(): FirebaseFirestore =
+        db ?: throw IllegalStateException("Firebase belum terkonfigurasi pada build ini; berjalan di mode offline lokal.")
+
     private fun requireUserId(): String {
-        return auth.currentUser?.uid
+        val currentAuth = auth ?: throw IllegalStateException("Firebase Auth belum terkonfigurasi.")
+        return currentAuth.currentUser?.uid
             ?: throw IllegalStateException("Pengguna harus masuk dengan Google sebelum mengakses Cloud.")
     }
 
@@ -43,28 +56,32 @@ class CloudSyncRepository(
         userId: String,
         collectionName: String,
         clazz: Class<T>
-    ): Flow<List<T>> = flow {
-        val uid = requireUserId()
-        check(uid == userId) { "UID pengguna berubah." }
-        val path = "users/$uid/$collectionName"
-        emitAll(
-            db.collection("users").document(uid).collection(collectionName)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(clazz, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val toLog = firestoreError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == uid) {
-                        handleFirestoreError(toLog, OperationType.LIST, path)
+    ): Flow<List<T>> {
+        val firestore = db ?: return emptyFlow()
+        val currentAuth = auth ?: return emptyFlow()
+        return flow {
+            val uid = requireUserId()
+            check(uid == userId) { "UID pengguna berubah." }
+            val path = "users/$uid/$collectionName"
+            emitAll(
+                firestore.collection("users").document(uid).collection(collectionName)
+                    .snapshots()
+                    .map { snapshot ->
+                        snapshot.toObjects(clazz, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     }
-                    throw error
-                }
-        )
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        val toLog = firestoreError ?: (error as? Exception)
+                        if (toLog != null && currentAuth.currentUser?.uid == uid) {
+                            handleFirestoreError(toLog, OperationType.LIST, path)
+                        }
+                        throw error
+                    }
+            )
+        }
     }
 
     fun observeProjects(userId: String): Flow<List<CivilProject>> =
@@ -93,11 +110,12 @@ class CloudSyncRepository(
         reminderEnabled: Boolean,
         activeDesignOption: String?
     ): Result<Unit> {
-        var path = "users/${auth.currentUser?.uid ?: "none"}/projects/$projectId"
+        var path = "users/${auth?.currentUser?.uid ?: "none"}/projects/$projectId"
         return try {
+            val firestore = requireDb()
             val uid = requireUserId()
             require(projectId.isNotBlank()) { "ID proyek tidak boleh kosong" }
-            val ref = db.collection("users").document(uid).collection("projects").document(projectId)
+            val ref = firestore.collection("users").document(uid).collection("projects").document(projectId)
             path = ref.path
             val payload = mutableMapOf<String, Any?>(
                 "progressPercent" to progressPercent.coerceIn(0L, 100L),
@@ -136,11 +154,12 @@ class CloudSyncRepository(
         }
 
     suspend fun deleteDocument(collection: String, docId: String): Result<Unit> {
-        var path = "users/${auth.currentUser?.uid ?: "none"}/$collection/$docId"
+        var path = "users/${auth?.currentUser?.uid ?: "none"}/$collection/$docId"
         return try {
+            val firestore = requireDb()
             val uid = requireUserId()
             require(docId.isNotBlank()) { "ID dokumen kosong" }
-            val ref = db.collection("users").document(uid).collection(collection).document(docId)
+            val ref = firestore.collection("users").document(uid).collection(collection).document(docId)
             path = ref.path
             ref.delete().await()
             Result.success(Unit)
@@ -157,11 +176,12 @@ class CloudSyncRepository(
         docId: String,
         payloadBuilder: (String) -> Map<String, Any>
     ): Result<Unit> {
-        var path = "users/${auth.currentUser?.uid ?: "none"}/$collection/$docId"
+        var path = "users/${auth?.currentUser?.uid ?: "none"}/$collection/$docId"
         return try {
+            val firestore = requireDb()
             val uid = requireUserId()
-            val safeId = docId.ifBlank { db.collection("users").document(uid).collection(collection).document().id }
-            val ref = db.collection("users").document(uid).collection(collection).document(safeId)
+            val safeId = docId.ifBlank { firestore.collection("users").document(uid).collection(collection).document().id }
+            val ref = firestore.collection("users").document(uid).collection(collection).document(safeId)
             path = ref.path
             val snapshot = ref.get().await()
             val payload = payloadBuilder(uid)

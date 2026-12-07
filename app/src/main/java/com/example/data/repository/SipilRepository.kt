@@ -159,7 +159,8 @@ class SipilRepository(
                 lastError = res.exceptionOrNull()
             }
         }
-        return if (lastError == null) Result.success(Unit) else Result.failure(lastError!!)
+        val err = lastError
+        return if (err == null) Result.success(Unit) else Result.failure(err)
     }
 
     suspend fun saveTransaction(entity: TransactionEntity): Result<Unit> {
@@ -200,7 +201,8 @@ class SipilRepository(
             if (res.isSuccess) dao.upsertFloorDesign(d.copy(syncStatus = "SYNCED"))
             else lastError = res.exceptionOrNull()
         }
-        return if (lastError == null) Result.success(Unit) else Result.failure(lastError!!)
+        val err = lastError
+        return if (err == null) Result.success(Unit) else Result.failure(err)
     }
 
     suspend fun mergeCloudSnapshotProjects(userId: String, remote: List<CivilProject>) {

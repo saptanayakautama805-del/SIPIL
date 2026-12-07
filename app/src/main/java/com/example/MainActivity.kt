@@ -81,6 +81,7 @@ import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.SipilNusaTheme
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -117,6 +118,19 @@ fun SipilNusaRoot(
     themeMode: AppThemeMode,
     onToggleTheme: () -> Unit
 ) {
+    val context = LocalContext.current
+    val hasFirebase = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
+
+    if (!hasFirebase) {
+        SipilNusaMainShell(
+            currentUser = null,
+            themeMode = themeMode,
+            onToggleTheme = onToggleTheme,
+            onAuthChanged = {}
+        )
+        return
+    }
+
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
     DisposableEffect(Unit) {
@@ -151,12 +165,12 @@ private data class NavTab(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SipilNusaMainShell(
-    currentUser: FirebaseUser,
+    currentUser: FirebaseUser?,
     themeMode: AppThemeMode,
     onToggleTheme: () -> Unit,
     onAuthChanged: () -> Unit
 ) {
-    val currentUserId = currentUser.uid
+    val currentUserId = currentUser?.uid ?: "local_offline_engineer"
     val context = LocalContext.current
     var showFloatingLoginDialog by remember { mutableStateOf(false) }
 

@@ -47,6 +47,7 @@ jobs:
 
       - name: Prepare Gradle Wrapper & Debug Keystore
         run: |
+          sed -i 's/\r$//' gradlew || true
           chmod +x gradlew
           if [ -f debug.keystore.base64 ]; then
             tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
@@ -55,6 +56,14 @@ jobs:
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Restore google-services.json (If Secret Configured)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
           fi
 
       - name: Run SNI Unit Tests
@@ -77,13 +86,15 @@ jobs:
             echo "No release keystore secret configured; using signed debug APK."
           fi
 
-      - name: Package Downloadable APK Files
+      - name: Package & Verify Downloadable APK Files
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/SipilNusa-latest.apk
           if [ -f app/build/outputs/apk/release/app-release.apk ]; then
             cp app/build/outputs/apk/release/app-release.apk dist/SipilNusa-release.apk
           fi
+          test -s dist/SipilNusa-latest.apk
+          ls -lh dist/
 
       - name: Upload APK to GitHub Actions Artifacts
         uses: actions/upload-artifact@v4

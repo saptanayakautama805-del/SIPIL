@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.util.Log
@@ -94,6 +95,7 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
@@ -103,6 +105,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
+@SuppressLint("DiscouragedApi")
+private fun resolveWebClientId(context: Context): String? {
+    val resId = context.resources.getIdentifier(
+        "default_web_client_id",
+        "string",
+        context.packageName
+    )
+    if (resId == 0) return null
+    return runCatching { context.getString(resId).takeIf { it.isNotBlank() } }.getOrNull()
+}
+
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,
@@ -110,13 +123,15 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
 ) {
+    if (FirebaseApp.getApps(context).isEmpty()) {
+        onUnauthenticated()
+        return
+    }
     if (Firebase.auth.currentUser != null) {
         onAuthSuccess()
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    val clientId = resolveWebClientId(context) ?: run {
         onUnauthenticated()
         return
     }
@@ -154,9 +169,11 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
 ) {
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    if (FirebaseApp.getApps(context).isEmpty()) {
+        onAuthError("Firebase belum dikonfigurasi pada build ini. Tambahkan file google-services.json saat build APK untuk mengaktifkan Login Google & Cloud.")
+        return
+    }
+    val clientId = resolveWebClientId(context) ?: run {
         onAuthError("Konfigurasi Google Sign-In tidak ditemukan (default_web_client_id).")
         return
     }
@@ -200,7 +217,7 @@ fun signOutUser(
             } catch (e: Exception) {
                 Log.w("Auth", "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                runCatching { Firebase.auth.signOut() }
                 onSignOutComplete()
             }
         }
@@ -536,7 +553,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
 
 @Composable
 fun FloatingAccountLoginDialog(
-    currentUser: FirebaseUser,
+    currentUser: FirebaseUser?,
     isOnline: Boolean,
     onDismiss: () -> Unit,
     onSyncNow: () -> Unit,
@@ -607,7 +624,8 @@ fun FloatingAccountLoginDialog(
                                     color = ChampagneGold
                                 )
                                 Text(
-                                    text = currentUser.displayName?.takeIf { it.isNotBlank() } ?: "Insinyur SipilNusa",
+                                    text = currentUser?.displayName?.takeIf { it.isNotBlank() }
+                                        ?: if (currentUser != null) "Insinyur SipilNusa" else "Mode Lokal Offline",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = Color.White,
                                     maxLines = 1,
@@ -646,13 +664,17 @@ fun FloatingAccountLoginDialog(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    text = currentUser.email ?: "Akun Google Terautentikasi",
+                                    text = currentUser?.email ?: "Workspace Lokal Perangkat",
                                     style = MaterialTheme.typography.titleSmall
                                 )
                                 Text(
-                                    text = if (isOnline) "Status Cloud: Terhubung & Siap Sinkron" else "Status Cloud: Mode Offline Lokal",
+                                    text = when {
+                                        currentUser == null -> "Build offline tanpa google-services.json — semua kalkulator SNI, RAB, PDF/Excel & 3D/7D aktif lokal"
+                                        isOnline -> "Status Cloud: Terhubung & Siap Sinkron"
+                                        else -> "Status Cloud: Mode Offline Lokal"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (isOnline) SafeGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (currentUser != null && isOnline) SafeGreen else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -710,53 +732,55 @@ fun FloatingAccountLoginDialog(
                             } else {
                                 Icon(Icons.Default.SwapHoriz, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Ganti / Login Akun Google")
+                                Text(if (currentUser != null) "Ganti / Login Akun Google" else "Masuk dengan Google")
                             }
                         }
 
-                        OutlinedButton(
-                            onClick = {
-                                onSyncNow()
-                                onDismiss()
-                            },
-                            enabled = !isBusy,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("floating_sync_cloud_button")
-                        ) {
-                            Icon(Icons.Default.CloudSync, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Sinkronkan Data ke Cloud")
-                        }
+                        if (currentUser != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    onSyncNow()
+                                    onDismiss()
+                                },
+                                enabled = !isBusy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("floating_sync_cloud_button")
+                            ) {
+                                Icon(Icons.Default.CloudSync, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Sinkronkan Data ke Cloud")
+                            }
 
-                        OutlinedButton(
-                            onClick = {
-                                isBusy = true
-                                signOutUser(
-                                    credentialManager = credentialManager,
-                                    scope = scope,
-                                    onSignOutComplete = {
-                                        isBusy = false
-                                        onSignedOut()
-                                        onDismiss()
-                                    }
+                            OutlinedButton(
+                                onClick = {
+                                    isBusy = true
+                                    signOutUser(
+                                        credentialManager = credentialManager,
+                                        scope = scope,
+                                        onSignOutComplete = {
+                                            isBusy = false
+                                            onSignedOut()
+                                            onDismiss()
+                                        }
+                                    )
+                                },
+                                enabled = !isBusy,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("floating_sign_out_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Logout,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error
                                 )
-                            },
-                            enabled = !isBusy,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("floating_sign_out_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Logout,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text("Keluar Akun", color = MaterialTheme.colorScheme.error)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Keluar Akun", color = MaterialTheme.colorScheme.error)
+                            }
                         }
                     }
                 }
