@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Pause
@@ -99,7 +100,7 @@ fun Architect7DScreen(
     selectedTab: Int,
     onSelectTab: (Int) -> Unit
 ) {
-    val tabs = listOf("Desain → RAB", "Video Real 3D", "Denah AI", "BIM 7D")
+    val tabs = listOf("Desain → RAB", "Video Real 3D", "Denah AI", "BIM 7D", "Scan Kamera")
 
     Column(modifier = Modifier.fillMaxSize()) {
         ScrollableTabRow(
@@ -122,8 +123,14 @@ fun Architect7DScreen(
                 onOpenVideoStudio = { onSelectTab(1) }
             )
             1 -> RealVideoStudioScreen(viewModel = viewModel)
-            2 -> FloorPlanDesignTab(viewModel, activeProject, floorDesigns)
-            else -> Bim7DSimulationTab(viewModel, activeProject)
+            2 -> FloorPlanDesignTab(
+                viewModel = viewModel,
+                activeProject = activeProject,
+                floorDesigns = floorDesigns,
+                onOpenCameraScanner = { onSelectTab(4) }
+            )
+            3 -> Bim7DSimulationTab(viewModel, activeProject)
+            else -> BlueprintCameraScreen(viewModel, activeProject, floorDesigns)
         }
     }
 }
@@ -132,7 +139,8 @@ fun Architect7DScreen(
 private fun FloorPlanDesignTab(
     viewModel: MainViewModel,
     activeProject: ProjectEntity?,
-    floorDesigns: List<FloorDesignEntity>
+    floorDesigns: List<FloorDesignEntity>,
+    onOpenCameraScanner: () -> Unit
 ) {
     val context = LocalContext.current
     val aiState by viewModel.floorPlanAiState.collectAsStateWithLifecycle()
@@ -213,6 +221,17 @@ private fun FloorPlanDesignTab(
                             Spacer(Modifier.width(6.dp))
                             Text("Denah Sampel")
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenCameraScanner,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("open_camera_scanner_from_floorplan")
+                    ) {
+                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Foto Denah Fisik Pakai Kamera (Firebase Storage)")
                     }
 
                     if (selectedBitmap != null) {
@@ -339,7 +358,7 @@ private fun FloorPlanDesignTab(
 }
 
 @Composable
-private fun FloorDesignOptionCard(
+internal fun FloorDesignOptionCard(
     option: FloorDesignEntity,
     onSelect: () -> Unit
 ) {

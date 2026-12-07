@@ -33,8 +33,10 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Architecture
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.AlertDialog
@@ -469,6 +471,25 @@ fun DashboardScreen(
                         subtitle = "Banding Biaya & Ekspor",
                         modifier = Modifier.weight(1f),
                         onClick = { onNavigateToTab(4) }
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ModuleShortcutCard(
+                        icon = Icons.Default.CameraAlt,
+                        title = "Scan Denah Kamera",
+                        subtitle = "Foto Denah → Storage & AI",
+                        modifier = Modifier.weight(1f).testTag("dashboard_scan_camera_card"),
+                        onClick = { onOpenArchitectSubTab(4) }
+                    )
+                    ModuleShortcutCard(
+                        icon = Icons.Default.Timeline,
+                        title = "Simulator BIM 7D",
+                        subtitle = "4D–7D Jadwal & Kurva-S",
+                        modifier = Modifier.weight(1f),
+                        onClick = { onOpenArchitectSubTab(3) }
                     )
                 }
             }

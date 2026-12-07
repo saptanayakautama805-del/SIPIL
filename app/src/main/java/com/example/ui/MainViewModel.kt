@@ -13,6 +13,7 @@ import com.example.data.local.ProjectEntity
 import com.example.data.local.TransactionEntity
 import com.example.data.remote.AiArchitectRepository
 import com.example.data.remote.Bim7DAiInsight
+import com.example.data.remote.BlueprintStorageRepository
 import com.example.data.remote.FloorPlanAnalysisResult
 import com.example.data.repository.SipilRepository
 import com.example.domain.AtmospherePreset
@@ -64,10 +65,23 @@ sealed interface VideoExportUiState {
     data class Error(val message: String) : VideoExportUiState
 }
 
+sealed interface BlueprintCameraUiState {
+    data object Idle : BlueprintCameraUiState
+    data class Uploading(val progress: Float) : BlueprintCameraUiState
+    data class ProcessingAi(val storagePath: String?, val downloadUrl: String?) : BlueprintCameraUiState
+    data class Success(
+        val storagePath: String?,
+        val downloadUrl: String?,
+        val analysis: FloorPlanAnalysisResult
+    ) : BlueprintCameraUiState
+    data class Error(val message: String, val isStorageError: Boolean) : BlueprintCameraUiState
+}
+
 class MainViewModel(
     private val repository: SipilRepository,
     private val aiRepository: AiArchitectRepository,
-    private val currentUserId: String
+    private val currentUserId: String,
+    private val storageRepository: BlueprintStorageRepository = BlueprintStorageRepository()
 ) : ViewModel() {
 
     companion object {
@@ -151,6 +165,9 @@ class MainViewModel(
     // AI States
     private val _floorPlanAiState = MutableStateFlow<AiUiState<FloorPlanAnalysisResult>>(AiUiState.Idle)
     val floorPlanAiState: StateFlow<AiUiState<FloorPlanAnalysisResult>> = _floorPlanAiState.asStateFlow()
+
+    private val _blueprintCameraState = MutableStateFlow<BlueprintCameraUiState>(BlueprintCameraUiState.Idle)
+    val blueprintCameraState: StateFlow<BlueprintCameraUiState> = _blueprintCameraState.asStateFlow()
 
     private val _bim7dAiState = MutableStateFlow<AiUiState<Bim7DAiInsight>>(AiUiState.Idle)
     val bim7dAiState: StateFlow<AiUiState<Bim7DAiInsight>> = _bim7dAiState.asStateFlow()
@@ -506,6 +523,29 @@ class MainViewModel(
         }
     }
 
+    private suspend fun persistFloorPlanProposals(result: FloorPlanAnalysisResult) {
+        val projId = activeProject.value?.id ?: "general"
+        val entities = result.options.mapIndexed { idx, opt ->
+            FloorDesignEntity(
+                id = "des_${projId}_$idx",
+                userId = currentUserId,
+                projectId = projId,
+                designName = opt.designName,
+                structuralSystem = opt.structuralSystem,
+                columnGrid = opt.columnGrid,
+                beamDimension = opt.beamDimension,
+                estimatedCostIdr = opt.estimatedCostIdr,
+                durationWeeks = opt.durationWeeks.toLong(),
+                greenScore = opt.greenScore.toLong(),
+                selected = idx == 0,
+                summary = opt.summary,
+                syncStatus = "PENDING",
+                updatedAtMs = System.currentTimeMillis()
+            )
+        }
+        repository.saveFloorDesigns(entities)
+    }
+
     fun analyzeFloorPlan(
         bitmap: Bitmap,
         floors: Int,
@@ -523,26 +563,7 @@ class MainViewModel(
                     targetAreaSqm = targetAreaSqm,
                     location = location
                 )
-                val projId = activeProject.value?.id ?: "general"
-                val entities = result.options.mapIndexed { idx, opt ->
-                    FloorDesignEntity(
-                        id = "des_${projId}_$idx",
-                        userId = currentUserId,
-                        projectId = projId,
-                        designName = opt.designName,
-                        structuralSystem = opt.structuralSystem,
-                        columnGrid = opt.columnGrid,
-                        beamDimension = opt.beamDimension,
-                        estimatedCostIdr = opt.estimatedCostIdr,
-                        durationWeeks = opt.durationWeeks.toLong(),
-                        greenScore = opt.greenScore.toLong(),
-                        selected = idx == 0,
-                        summary = opt.summary,
-                        syncStatus = "PENDING",
-                        updatedAtMs = System.currentTimeMillis()
-                    )
-                }
-                repository.saveFloorDesigns(entities)
+                persistFloorPlanProposals(result)
                 _floorPlanAiState.value = AiUiState.Success(result)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Floor plan AI analysis timed out", e)
@@ -552,6 +573,122 @@ class MainViewModel(
             } catch (e: Exception) {
                 Log.e(TAG, "Floor plan AI analysis failed", e)
                 _floorPlanAiState.value = AiUiState.Error(e.localizedMessage ?: "Gagal menganalisis denah.")
+            }
+        }
+    }
+
+    fun resetBlueprintCameraState() {
+        _blueprintCameraState.value = BlueprintCameraUiState.Idle
+    }
+
+    fun uploadBlueprintToStorageAndAnalyze(
+        bitmap: Bitmap,
+        floors: Int,
+        seismicZone: String,
+        targetAreaSqm: Double,
+        location: String
+    ) {
+        val projId = activeProject.value?.id ?: "general"
+        viewModelScope.launch {
+            _blueprintCameraState.value = BlueprintCameraUiState.Uploading(0f)
+            val uploadResult = try {
+                storageRepository.uploadBlueprintImage(
+                    userId = currentUserId,
+                    projectId = projId,
+                    bitmap = bitmap,
+                    onProgress = { progress ->
+                        _blueprintCameraState.value = BlueprintCameraUiState.Uploading(progress)
+                    }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Firebase Storage blueprint upload failed", e)
+                _blueprintCameraState.value = BlueprintCameraUiState.Error(
+                    message = "Gagal mengunggah ke Firebase Storage (${e.localizedMessage ?: "layanan atau rules Storage belum aktif"}). Pastikan Firebase Storage & Security Rules sudah diaktifkan di Firebase Console.",
+                    isStorageError = true
+                )
+                return@launch
+            }
+
+            _blueprintCameraState.value = BlueprintCameraUiState.ProcessingAi(
+                storagePath = uploadResult.storagePath,
+                downloadUrl = uploadResult.downloadUrl
+            )
+            try {
+                val analysis = aiRepository.analyzeFloorPlanAndProposeDesigns(
+                    bitmap = bitmap,
+                    floors = floors,
+                    seismicZone = seismicZone,
+                    targetAreaSqm = targetAreaSqm,
+                    location = location
+                )
+                persistFloorPlanProposals(analysis)
+                _blueprintCameraState.value = BlueprintCameraUiState.Success(
+                    storagePath = uploadResult.storagePath,
+                    downloadUrl = uploadResult.downloadUrl,
+                    analysis = analysis
+                )
+                _syncMessage.value = "Denah terunggah ke Firebase Storage & 3 opsi desain AI berhasil dibuat!"
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "AI processing after Storage upload timed out", e)
+                _blueprintCameraState.value = BlueprintCameraUiState.Error(
+                    message = "Denah tersimpan di Firebase Storage (${uploadResult.storagePath}), namun analisis AI melebihi batas waktu. Coba proses ulang.",
+                    isStorageError = false
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI processing after Storage upload failed", e)
+                _blueprintCameraState.value = BlueprintCameraUiState.Error(
+                    message = "Denah tersimpan di Firebase Storage (${uploadResult.storagePath}), namun AI gagal memproses: ${e.localizedMessage ?: "kesalahan tidak diketahui"}",
+                    isStorageError = false
+                )
+            }
+        }
+    }
+
+    fun analyzeBlueprintBitmapDirectly(
+        bitmap: Bitmap,
+        floors: Int,
+        seismicZone: String,
+        targetAreaSqm: Double,
+        location: String
+    ) {
+        viewModelScope.launch {
+            _blueprintCameraState.value = BlueprintCameraUiState.ProcessingAi(
+                storagePath = null,
+                downloadUrl = null
+            )
+            try {
+                val analysis = aiRepository.analyzeFloorPlanAndProposeDesigns(
+                    bitmap = bitmap,
+                    floors = floors,
+                    seismicZone = seismicZone,
+                    targetAreaSqm = targetAreaSqm,
+                    location = location
+                )
+                persistFloorPlanProposals(analysis)
+                _blueprintCameraState.value = BlueprintCameraUiState.Success(
+                    storagePath = null,
+                    downloadUrl = null,
+                    analysis = analysis
+                )
+                _syncMessage.value = "3 opsi desain struktur AI berhasil dibuat dari tangkapan kamera!"
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Direct AI analysis of captured blueprint timed out", e)
+                _blueprintCameraState.value = BlueprintCameraUiState.Error(
+                    message = "Analisis AI melebihi batas waktu. Coba lagi saat koneksi stabil.",
+                    isStorageError = false
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Direct AI analysis of captured blueprint failed", e)
+                _blueprintCameraState.value = BlueprintCameraUiState.Error(
+                    message = e.localizedMessage ?: "Gagal menganalisis denah tangkapan kamera.",
+                    isStorageError = false
+                )
             }
         }
     }
