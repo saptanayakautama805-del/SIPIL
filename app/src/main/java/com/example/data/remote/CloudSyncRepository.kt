@@ -44,7 +44,7 @@ class CloudSyncRepository(
     )
 
     val isConfigured: Boolean
-        get() = db != null && auth != null
+        get() = db != null && auth?.currentUser != null
 
     private fun requireDb(): FirebaseFirestore =
         db ?: throw IllegalStateException("Firebase belum terkonfigurasi pada build ini; berjalan di mode offline lokal.")
@@ -62,6 +62,7 @@ class CloudSyncRepository(
     ): Flow<List<T>> {
         val firestore = db ?: return emptyFlow()
         val currentAuth = auth ?: return emptyFlow()
+        if (currentAuth.currentUser == null) return emptyFlow()
         return flow {
             val uid = requireUserId()
             check(uid == userId) { "UID pengguna berubah." }

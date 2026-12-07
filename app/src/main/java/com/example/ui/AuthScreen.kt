@@ -225,7 +225,10 @@ fun signOutUser(
 }
 
 @Composable
-fun AuthScreen(onAuthSuccess: () -> Unit) {
+fun AuthScreen(
+    onAuthSuccess: () -> Unit,
+    onContinueOffline: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { runCatching { CredentialManager.create(context) }.getOrNull() }
@@ -357,6 +360,17 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                             Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text("Buka Jendela Login")
+                        }
+                        OutlinedButton(
+                            onClick = onContinueOffline,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("continue_offline_backdrop_button")
+                        ) {
+                            Icon(Icons.Default.OfflineBolt, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Lanjut Mode Lokal (Offline)")
                         }
                     }
                 }
@@ -548,6 +562,22 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                                         style = MaterialTheme.typography.titleMedium
                                     )
                                 }
+                            }
+
+                            OutlinedButton(
+                                onClick = onContinueOffline,
+                                enabled = !isLoading,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("continue_offline_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.OfflineBolt,
+                                    contentDescription = null,
+                                    modifier = Modifier.padding(end = 8.dp)
+                                )
+                                Text("Masuk Mode Lokal (Tanpa Cloud)")
                             }
                         }
                     }

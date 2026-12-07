@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Calculate
@@ -75,7 +74,6 @@ import com.example.ui.components.SyncStatusBadge
 import com.example.ui.screens.Architect7DScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.MaterialsFinanceScreen
-import com.example.ui.screens.StandardsScreen
 import com.example.ui.screens.StructuralScreen
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.ChampagneGold
@@ -157,6 +155,7 @@ fun SipilNusaRoot(
     }
 
     var currentUser by remember(firebaseAuth) { mutableStateOf(firebaseAuth.currentUser) }
+    var allowOfflineEntry by remember { mutableStateOf(false) }
 
     DisposableEffect(firebaseAuth) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -167,15 +166,23 @@ fun SipilNusaRoot(
     }
 
     val user = currentUser
-    if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = firebaseAuth.currentUser })
+    if (user == null && !allowOfflineEntry) {
+        AuthScreen(
+            onAuthSuccess = { currentUser = firebaseAuth.currentUser },
+            onContinueOffline = { allowOfflineEntry = true }
+        )
     } else {
-        key(user.uid) {
+        key(user?.uid ?: "local_offline_engineer") {
             SipilNusaMainShell(
                 currentUser = user,
                 themeMode = themeMode,
                 onToggleTheme = onToggleTheme,
-                onAuthChanged = { currentUser = firebaseAuth.currentUser }
+                onAuthChanged = {
+                    currentUser = firebaseAuth.currentUser
+                    if (firebaseAuth.currentUser == null) {
+                        allowOfflineEntry = false
+                    }
+                }
             )
         }
     }
@@ -241,10 +248,9 @@ fun SipilNusaMainShell(
 
     val navTabs = listOf(
         NavTab("Beranda", Icons.Default.Home, "nav_home"),
-        NavTab("Struktur", Icons.Default.Calculate, "nav_structure"),
-        NavTab("Arsitek 7D", Icons.Default.ViewInAr, "nav_bim7d"),
-        NavTab("SNI", Icons.AutoMirrored.Filled.MenuBook, "nav_standards"),
-        NavTab("Material", Icons.Default.AccountBalanceWallet, "nav_materials")
+        NavTab("Desain & 3D", Icons.Default.ViewInAr, "nav_bim7d"),
+        NavTab("Struktur & SNI", Icons.Default.Calculate, "nav_structure"),
+        NavTab("Material & RAB", Icons.Default.AccountBalanceWallet, "nav_materials")
     )
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -372,21 +378,20 @@ fun SipilNusaMainShell(
                         onNavigateToTab = { currentTabIndex = it },
                         onOpenArchitectSubTab = { sub ->
                             architectSubTab = sub
-                            currentTabIndex = 2
+                            currentTabIndex = 1
                         }
                     )
-                    1 -> StructuralScreen(
-                        viewModel = viewModel,
-                        calculations = calculations
-                    )
-                    2 -> Architect7DScreen(
+                    1 -> Architect7DScreen(
                         viewModel = viewModel,
                         activeProject = activeProject,
                         floorDesigns = floorDesigns,
                         selectedTab = architectSubTab,
                         onSelectTab = { architectSubTab = it }
                     )
-                    3 -> StandardsScreen()
+                    2 -> StructuralScreen(
+                        viewModel = viewModel,
+                        calculations = calculations
+                    )
                     else -> MaterialsFinanceScreen(
                         viewModel = viewModel,
                         activeProject = activeProject,

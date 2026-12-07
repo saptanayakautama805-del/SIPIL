@@ -359,19 +359,47 @@ object ReportExporter {
         c1.drawText("• PPN 11%: ${Formatters.formatIdr(design.ppn11Idr)}", 38f, y, text); y += 16f
         c1.drawText("• GRAND TOTAL RAB: ${Formatters.formatIdr(design.grandTotalIdr)} (${Formatters.formatIdr(design.costPerSqmIdr)} / m²)", 38f, y, bold); y += 22f
 
-        c1.drawLine(34f, y, 561f, y, linePaint); y += 18f
-        c1.drawText("4. RINCIAN ITEM PEKERJAAN RAB", 34f, y, bold); y += 16f
+        doc.finishPage(page1)
+
+        // Page 2+: Rincian Item Pekerjaan RAB (Multi-page pagination so no item is truncated)
+        var pageNum = 2
+        var curPage = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNum).create())
+        var c = curPage.canvas
+        var yItem = 48f
+        c.drawText("4. RINCIAN ITEM PEKERJAAN RAB (AHSP PERMEN PUPR 8/2023)", 34f, yItem, bold)
+        yItem += 20f
+
         design.rabItems.forEachIndexed { idx, item ->
-            if (y > 795f) return@forEachIndexed
-            c1.drawText("${idx + 1}. [Div.${item.divisionCode}] ${item.itemName.take(40)} (${Formatters.formatDecimal(item.volume, 1)} ${item.unit})", 36f, y, text)
-            c1.drawText(Formatters.formatIdr(item.totalPriceIdr), 440f, y, text)
-            y += 14f
+            if (yItem > 792f) {
+                doc.finishPage(curPage)
+                pageNum++
+                curPage = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNum).create())
+                c = curPage.canvas
+                yItem = 48f
+                c.drawText("4. RINCIAN ITEM PEKERJAAN RAB (LANJUTAN — HAL. $pageNum)", 34f, yItem, bold)
+                yItem += 20f
+            }
+            c.drawText("${idx + 1}. [Div.${item.divisionCode}] ${item.itemName.take(42)} (${Formatters.formatDecimal(item.volume, 1)} ${item.unit})", 36f, yItem, text)
+            c.drawText(Formatters.formatIdr(item.totalPriceIdr), 440f, yItem, text)
+            yItem += 15f
         }
 
-        doc.finishPage(page1)
+        doc.finishPage(curPage)
         val outFile = File(exportsDir(context), "SipilNusa_Desain_RAB_${System.currentTimeMillis()}.pdf")
         FileOutputStream(outFile).use { doc.writeTo(it) }
         doc.close()
+        return toFileUri(context, outFile)
+    }
+
+    fun exportBitmapPng(
+        context: Context,
+        bitmap: android.graphics.Bitmap,
+        prefix: String = "SipilNusa_Render_4K"
+    ): Uri {
+        val outFile = File(exportsDir(context), "${prefix}_${System.currentTimeMillis()}.png")
+        FileOutputStream(outFile).use { fos ->
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, fos)
+        }
         return toFileUri(context, outFile)
     }
 

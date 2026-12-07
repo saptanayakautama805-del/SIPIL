@@ -28,7 +28,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Architecture
@@ -36,9 +35,7 @@ import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -409,9 +406,9 @@ fun DashboardScreen(
             }
         }
 
-        // Quick Module Hub
+        // Quick Module Hub — Clean 2x2 Executive Shortcuts
         item {
-            Text("Modul Utama Teknik Sipil", style = MaterialTheme.typography.titleMedium)
+            Text("Akses Cepat Fitur Utama", style = MaterialTheme.typography.titleMedium)
         }
 
         item {
@@ -421,16 +418,16 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     ModuleShortcutCard(
-                        icon = Icons.Default.Architecture,
-                        title = "Desain SNI → RAB",
-                        subtitle = "Rancang dari Awal + RAB",
-                        modifier = Modifier.weight(1f),
+                        icon = Icons.Default.CameraAlt,
+                        title = "Denah & Kamera",
+                        subtitle = "Upload / foto denah → 3 opsi desain",
+                        modifier = Modifier.weight(1f).testTag("dashboard_scan_camera_card"),
                         onClick = { onOpenArchitectSubTab(0) }
                     )
                     ModuleShortcutCard(
-                        icon = Icons.Default.Videocam,
-                        title = "Video Real 3D",
-                        subtitle = "Lumion Engine & Ekspor MP4",
+                        icon = Icons.Default.Architecture,
+                        title = "Rancang & RAB",
+                        subtitle = "Hitung SNI otomatis → PDF & Excel",
                         modifier = Modifier.weight(1f),
                         onClick = { onOpenArchitectSubTab(1) }
                     )
@@ -440,57 +437,27 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     ModuleShortcutCard(
-                        icon = Icons.Default.Calculate,
-                        title = "Struktur Beton & Baja",
-                        subtitle = "SNI 2847 & SNI 1729 + PDF",
-                        modifier = Modifier.weight(1f),
-                        onClick = { onNavigateToTab(1) }
-                    )
-                    ModuleShortcutCard(
-                        icon = Icons.Default.ViewInAr,
-                        title = "Denah AI & BIM 7D",
-                        subtitle = "Auto-Desain & Simulasi 7D",
+                        icon = Icons.Default.Videocam,
+                        title = "3D Live & Foto 4K",
+                        subtitle = "Walkthrough 3D, MP4 & Foto Realistis",
                         modifier = Modifier.weight(1f),
                         onClick = { onOpenArchitectSubTab(2) }
                     )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
                     ModuleShortcutCard(
-                        icon = Icons.AutoMirrored.Filled.MenuBook,
-                        title = "Peraturan Bangunan",
-                        subtitle = "SNI, PP 16/2021, AHSP",
+                        icon = Icons.Default.Calculate,
+                        title = "Struktur & SNI",
+                        subtitle = "Beton, Baja, Riwayat & Peraturan",
                         modifier = Modifier.weight(1f),
-                        onClick = { onNavigateToTab(3) }
-                    )
-                    ModuleShortcutCard(
-                        icon = Icons.Default.AccountBalanceWallet,
-                        title = "Material, RAB & Excel",
-                        subtitle = "Banding Biaya & Ekspor",
-                        modifier = Modifier.weight(1f),
-                        onClick = { onNavigateToTab(4) }
+                        onClick = { onNavigateToTab(2) }
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                OutlinedButton(
+                    onClick = { onNavigateToTab(3) },
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    ModuleShortcutCard(
-                        icon = Icons.Default.CameraAlt,
-                        title = "Scan Denah Kamera",
-                        subtitle = "Foto Denah → Storage & AI",
-                        modifier = Modifier.weight(1f).testTag("dashboard_scan_camera_card"),
-                        onClick = { onOpenArchitectSubTab(4) }
-                    )
-                    ModuleShortcutCard(
-                        icon = Icons.Default.Timeline,
-                        title = "Simulator BIM 7D",
-                        subtitle = "4D–7D Jadwal & Kurva-S",
-                        modifier = Modifier.weight(1f),
-                        onClick = { onOpenArchitectSubTab(3) }
-                    )
+                    Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Buka Material, Kas & Ekspor RAB Lengkap")
                 }
             }
         }

@@ -71,7 +71,7 @@ fun MaterialsFinanceScreen(
     calculations: List<CalculationEntity>
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Banding Biaya", "Database Material", "Keuangan & Ekspor")
+    val tabs = listOf("Keuangan & RAB", "Database Material", "Banding Biaya")
 
     Column(modifier = Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = selectedTab) {
@@ -85,9 +85,9 @@ fun MaterialsFinanceScreen(
         }
 
         when (selectedTab) {
-            0 -> MaterialComparisonTab(viewModel)
+            0 -> FinanceAndExportTab(viewModel, activeProject, transactions, calculations)
             1 -> MaterialDatabaseTab(viewModel, materials)
-            else -> FinanceAndExportTab(viewModel, activeProject, transactions, calculations)
+            else -> MaterialComparisonTab(viewModel)
         }
     }
 }

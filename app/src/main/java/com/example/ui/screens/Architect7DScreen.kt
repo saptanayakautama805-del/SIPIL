@@ -49,15 +49,17 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -100,42 +102,73 @@ fun Architect7DScreen(
     selectedTab: Int,
     onSelectTab: (Int) -> Unit
 ) {
-    val tabs = listOf("Desain → RAB", "Video Real 3D", "Denah AI", "BIM 7D", "Scan Kamera")
+    val safeSelectedTab = selectedTab.coerceIn(0, 2)
+    val tabs = listOf("Denah & Kamera", "Rancang & RAB", "Studio 3D & 4K")
+    var useCameraScanner by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        ScrollableTabRow(
-            selectedTabIndex = selectedTab.coerceIn(0, tabs.lastIndex),
-            edgePadding = 12.dp
-        ) {
+        TabRow(selectedTabIndex = safeSelectedTab) {
             tabs.forEachIndexed { idx, title ->
                 Tab(
-                    selected = selectedTab == idx,
+                    selected = safeSelectedTab == idx,
                     onClick = { onSelectTab(idx) },
-                    text = { Text(title) },
+                    text = { Text(title, maxLines = 1) },
                     modifier = Modifier.testTag("arch_subtab_$idx")
                 )
             }
         }
 
-        when (selectedTab) {
-            0 -> DesignToRabScreen(
+        when (safeSelectedTab) {
+            0 -> {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = !useCameraScanner,
+                            onClick = { useCameraScanner = false },
+                            label = { Text("Upload / Sampel Denah") },
+                            leadingIcon = { Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            modifier = Modifier.weight(1f).testTag("denah_mode_gallery_chip")
+                        )
+                        FilterChip(
+                            selected = useCameraScanner,
+                            onClick = { useCameraScanner = true },
+                            label = { Text("Kamera Langsung") },
+                            leadingIcon = { Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            modifier = Modifier.weight(1f).testTag("denah_mode_camera_chip")
+                        )
+                    }
+                    if (!useCameraScanner) {
+                        FloorPlanDesignTab(
+                            viewModel = viewModel,
+                            activeProject = activeProject,
+                            floorDesigns = floorDesigns,
+                            onOpenCameraScanner = { useCameraScanner = true },
+                            onOpenLive3D = { onSelectTab(2) }
+                        )
+                    } else {
+                        BlueprintCameraScreen(
+                            viewModel = viewModel,
+                            activeProject = activeProject,
+                            floorDesigns = floorDesigns,
+                            onOpenLive3D = { onSelectTab(2) }
+                        )
+                    }
+                }
+            }
+            1 -> DesignToRabScreen(
                 viewModel = viewModel,
-                onOpenVideoStudio = { onSelectTab(1) }
+                onOpenVideoStudio = { onSelectTab(2) }
             )
-            1 -> RealVideoStudioScreen(viewModel = viewModel)
-            2 -> FloorPlanDesignTab(
+            else -> RealVideoStudioScreen(
                 viewModel = viewModel,
-                activeProject = activeProject,
-                floorDesigns = floorDesigns,
-                onOpenCameraScanner = { onSelectTab(4) },
-                onOpenLive3D = { onSelectTab(1) }
-            )
-            3 -> Bim7DSimulationTab(viewModel, activeProject)
-            else -> BlueprintCameraScreen(
-                viewModel = viewModel,
-                activeProject = activeProject,
-                floorDesigns = floorDesigns,
-                onOpenLive3D = { onSelectTab(1) }
+                extraFooterContent = {
+                    Bim7DSimulationSection(viewModel = viewModel, activeProject = activeProject)
+                }
             )
         }
     }
@@ -250,17 +283,6 @@ private fun FloorPlanDesignTab(
                             Spacer(Modifier.width(6.dp))
                             Text("Denah Sampel")
                         }
-                    }
-
-                    OutlinedButton(
-                        onClick = onOpenCameraScanner,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("open_camera_scanner_from_floorplan")
-                    ) {
-                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Foto Denah Fisik Pakai Kamera (Firebase Storage)")
                     }
 
                     if (selectedBitmap != null) {
@@ -525,17 +547,18 @@ internal fun FloorDesignOptionCard(
 }
 
 @Composable
-private fun Bim7DSimulationTab(
+private fun Bim7DSimulationSection(
     viewModel: MainViewModel,
     activeProject: ProjectEntity?
 ) {
     val plan by viewModel.bim7DSimulation.collectAsStateWithLifecycle()
     val ai7DState by viewModel.bim7dAiState.collectAsStateWithLifecycle()
 
+    var expanded by remember { mutableStateOf(false) }
     var currentWeek by remember(plan.totalWeeks) { mutableFloatStateOf((plan.totalWeeks * 0.65f)) }
     var isPlaying by remember { mutableStateOf(false) }
     var azimuthDeg by remember { mutableFloatStateOf(38f) }
-    var floorsToRender = (activeProject?.floors ?: 2L).toInt().coerceIn(1, 6)
+    val floorsToRender = (activeProject?.floors ?: 2L).toInt().coerceIn(1, 6)
 
     LaunchedEffect(isPlaying, plan.totalWeeks) {
         while (isPlaying) {
@@ -548,43 +571,37 @@ private fun Bim7DSimulationTab(
     val activePhase = plan.phases.firstOrNull { currentWeek >= it.startWeek && currentWeek <= it.endWeek }
         ?: plan.phases.last()
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // 3D Isometric Interactive Viewport + 4D Scrubber
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Simulator Arsitek BIM 7D", style = MaterialTheme.typography.titleLarge)
-                            Text(
-                                "${activeProject?.name ?: "Model Gedung Standar"} • ${floorsToRender} Lantai",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = "Minggu ${currentWeek.toInt()}/${plan.totalWeeks}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Simulasi BIM 4D–7D & Audit Hijau SNI", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "${plan.totalWeeks} Minggu • Skor BGH ${plan.greenComplianceScore}/100 • ${(plan.embodiedCarbonTotalKg / 1000.0).toInt()} Ton CO₂e",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
+                    TextButton(
+                        onClick = { expanded = !expanded },
+                        modifier = Modifier.testTag("toggle_bim7d_section_button")
+                    ) {
+                        Text(if (expanded) "Tutup Detail" else "Buka 4D–7D")
+                    }
+                }
+
+                if (expanded) {
+                    HorizontalDivider()
+                    Text(
+                        "${activeProject?.name ?: "Model Gedung Standar"} • $floorsToRender Lantai (Minggu ${currentWeek.toInt()}/${plan.totalWeeks})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
 
                     Isometric3DBuildingViewport(
                         floors = floorsToRender,
@@ -592,7 +609,6 @@ private fun Bim7DSimulationTab(
                         azimuthDeg = azimuthDeg
                     )
 
-                    // 4D Timeline Controls
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -608,7 +624,7 @@ private fun Bim7DSimulationTab(
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Linimasa 4D: ${activePhase.name}", style = MaterialTheme.typography.labelLarge)
+                            Text("4D Tahap: ${activePhase.name}", style = MaterialTheme.typography.labelLarge)
                             Slider(
                                 value = currentWeek,
                                 onValueChange = { currentWeek = it },
@@ -618,7 +634,7 @@ private fun Bim7DSimulationTab(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Rotasi Sudut 3D: ${azimuthDeg.toInt()}°", style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(135.dp))
+                        Text("Rotasi: ${azimuthDeg.toInt()}°", style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(86.dp))
                         Slider(
                             value = azimuthDeg,
                             onValueChange = { azimuthDeg = it },
@@ -626,99 +642,71 @@ private fun Bim7DSimulationTab(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                }
-            }
-        }
 
-        // 5D Cost S-Curve
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HorizontalDivider()
                     val estSpent = plan.totalBudgetIdr * progressFraction
-                    Text("5D Alur Biaya & Kurva-S Konstruksi", style = MaterialTheme.typography.titleMedium)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Akumulasi Biaya (Minggu ${currentWeek.toInt()}):", style = MaterialTheme.typography.bodySmall)
-                        Text(
-                            Formatters.formatCompactIdr(estSpent),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Text("5D Kurva-S (Minggu ${currentWeek.toInt()}):", style = MaterialTheme.typography.labelMedium)
+                        Text(Formatters.formatCompactIdr(estSpent), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                     }
-                    SCurveChartCanvas(
-                        plan = plan,
-                        progressFraction = progressFraction
-                    )
-                }
-            }
-        }
+                    SCurveChartCanvas(plan = plan, progressFraction = progressFraction)
 
-        // 6D Sustainability & Energy
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("6D Keberlanjutan, Karbon & Energi", style = MaterialTheme.typography.titleMedium)
-                    Text(plan.energyEfficiencyRating, style = MaterialTheme.typography.labelMedium, color = SafeGreen)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column {
-                            Text("Emisi Karbon Terkandung", style = MaterialTheme.typography.labelSmall)
-                            Text("${(plan.embodiedCarbonTotalKg / 1000.0).toInt()} Ton CO₂e", style = MaterialTheme.typography.titleSmall)
-                        }
-                        Column {
-                            Text("Intensitas Karbon", style = MaterialTheme.typography.labelSmall)
-                            Text("${plan.carbonIntensityKgPerSqm.toInt()} kg/m²", style = MaterialTheme.typography.titleSmall)
-                        }
-                        Column {
-                            Text("Skor Bangunan Hijau", style = MaterialTheme.typography.labelSmall)
-                            Text("${plan.greenComplianceScore}/100", style = MaterialTheme.typography.titleSmall, color = SafeGreen)
-                        }
-                    }
+                    HorizontalDivider()
+                    Text("6D Energi & Karbon: ${plan.energyEfficiencyRating}", style = MaterialTheme.typography.labelMedium, color = SafeGreen)
                     LinearProgressIndicator(
                         progress = { plan.greenComplianceScore / 100f },
                         modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50))
                     )
-                }
-            }
-        }
 
-        // 7D Facility Management & AI Insights
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("7D Manajemen Fasilitas & Siklus Hidup", style = MaterialTheme.typography.titleMedium)
+                    HorizontalDivider()
+                    Text("7D Pemeliharaan Siklus Hidup", style = MaterialTheme.typography.labelLarge)
                     plan.lifecycleAssets.forEach { asset ->
-                        Column {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(asset.component, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                                Text(asset.interval, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                            }
-                            Text(
-                                "${asset.inspectionTask} • Est. OPEX ${Formatters.formatCompactIdr(asset.estimatedAnnualOpexIdr)}/thn",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            HorizontalDivider(modifier = Modifier.padding(top = 6.dp))
-                        }
+                        Text(
+                            "• ${asset.component} (${asset.interval}): ${asset.inspectionTask} — Est. ${Formatters.formatCompactIdr(asset.estimatedAnnualOpexIdr)}/thn",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
 
-                    Button(
-                        onClick = { viewModel.request7DBimAiInsights() },
-                        enabled = ai7DState !is AiUiState.Loading,
-                        modifier = Modifier.fillMaxWidth().testTag("ai_7d_insight_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (ai7DState is AiUiState.Loading) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Menyusun Optimasi 7D...")
-                        } else {
-                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Analisis Optimasi Mendalam AI 7D")
+                        Button(
+                            onClick = { viewModel.request7DBimAiInsights() },
+                            enabled = ai7DState !is AiUiState.Loading,
+                            modifier = Modifier.weight(1f).testTag("ai_7d_insight_button")
+                        ) {
+                            if (ai7DState is AiUiState.Loading) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Menganalisis...")
+                            } else {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Audit AI 7D")
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.generateLocal7DBimAudit() },
+                            enabled = ai7DState !is AiUiState.Loading,
+                            modifier = Modifier.weight(1f).testTag("local_7d_audit_button")
+                        ) {
+                            Text("Audit Lokal SNI")
                         }
                     }
 
                     when (val st = ai7DState) {
                         is AiUiState.Success -> Bim7DInsightBlock(st.data)
-                        is AiUiState.Error -> Text(st.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        is AiUiState.Error -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(st.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            OutlinedButton(
+                                onClick = { viewModel.generateLocal7DBimAudit() },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Tampilkan Audit 4D–7D SNI (Mode Lokal)")
+                            }
+                        }
                         else -> Unit
                     }
                 }

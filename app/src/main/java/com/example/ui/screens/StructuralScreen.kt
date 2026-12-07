@@ -28,8 +28,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -62,10 +62,10 @@ fun StructuralScreen(
     calculations: List<CalculationEntity>
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Beton SNI 2847", "Baja SNI 1729", "Riwayat (${calculations.size})")
+    val tabs = listOf("Beton SNI", "Baja SNI", "Riwayat (${calculations.size})", "Referensi SNI")
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TabRow(selectedTabIndex = selectedTab) {
+        ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 12.dp) {
             tabs.forEachIndexed { idx, label ->
                 Tab(
                     selected = selectedTab == idx,
@@ -78,7 +78,8 @@ fun StructuralScreen(
         when (selectedTab) {
             0 -> ConcreteCalculatorTab(viewModel)
             1 -> SteelCalculatorTab(viewModel)
-            else -> CalculationHistoryTab(viewModel, calculations)
+            2 -> CalculationHistoryTab(viewModel, calculations)
+            else -> StandardsScreen()
         }
     }
 }

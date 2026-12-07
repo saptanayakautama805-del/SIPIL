@@ -695,6 +695,10 @@ class MainViewModel(
         targetAreaSqm: Double,
         location: String
     ) {
+        if (!isCloudAiAvailable) {
+            generateLocalSniFloorDesigns(floors, seismicZone, targetAreaSqm, location)
+            return
+        }
         viewModelScope.launch {
             _floorPlanAiState.value = AiUiState.Loading
             try {
@@ -735,6 +739,10 @@ class MainViewModel(
         targetAreaSqm: Double,
         location: String
     ) {
+        if (currentUserId == "local_offline_engineer" || !isOnline.value || manualOfflineMode.value) {
+            analyzeBlueprintBitmapDirectly(bitmap, floors, seismicZone, targetAreaSqm, location)
+            return
+        }
         val projId = activeProject.value?.id ?: "general"
         viewModelScope.launch {
             _blueprintCameraState.value = BlueprintCameraUiState.Uploading(0f)
@@ -752,7 +760,7 @@ class MainViewModel(
             } catch (e: Exception) {
                 Log.e(TAG, "Firebase Storage blueprint upload failed", e)
                 _blueprintCameraState.value = BlueprintCameraUiState.Error(
-                    message = "Gagal mengunggah ke Firebase Storage (${e.localizedMessage ?: "layanan atau rules Storage belum aktif"}). Pastikan Firebase Storage & Security Rules sudah diaktifkan di Firebase Console.",
+                    message = "Unggah Firebase Storage terkendala (${e.localizedMessage ?: "rules Storage"}). Anda tetap bisa langsung memproses AI atau Mode Lokal SNI di bawah.",
                     isStorageError = true
                 )
                 return@launch
@@ -893,7 +901,29 @@ class MainViewModel(
         }
     }
 
+    fun generateLocal7DBimAudit() {
+        val plan = bim7DSimulation.value
+        val design = fullDesignResult.value
+        val arch = design.architecturalCompliance
+        val proj = activeProject.value
+        val area = (proj?.areaSqm ?: design.totalBuildingAreaSqm).coerceAtLeast(36.0)
+        val systemLabel = proj?.activeDesignOption ?: design.input.structuralSystem.label
+
+        val insight = Bim7DAiInsight(
+            carbonStrategy = "Emisi terkandung ±${(plan.embodiedCarbonTotalKg / 1000.0).toInt()} Ton CO₂e (${plan.carbonIntensityKgPerSqm.toInt()} kg/m²). Penggantian dinding ke Hebel AAC & beton fly-ash/slag menurunkan jejak karbon 14–18% sesuai target BGH Permen PUPR 21/2021.",
+            energyEfficiencyTip = "OTTV terhitung ${String.format("%.1f", arch.ottvWattPerSqm)} W/m² (batas SNI 6389 ≤ 35 W/m²), WWR ${arch.windowToWallRatioPercent.toInt()}%, ventilasi silang ${String.format("%.1f", arch.airChangesPerHour)} ACH (${arch.overallArchitectureStatus}) untuk efisiensi beban pendingin AC.",
+            scheduleOptimization = "Total durasi ${plan.totalWeeks} minggu untuk ${area.toInt()} m² ($systemLabel). Pekerjaan bekisting lantai atas dapat diparalelkan dengan instalasi jalur MEP kasar mulai Minggu ${(plan.totalWeeks * 0.45).toInt()} guna menghemat ±12% waktu kritis.",
+            lifecycleMaintenanceNote = "Jadwal 7D SNI: pengecekan kebocoran dak/atap & waterproofing setiap 1 tahun, inspeksi sambungan struktur & beton per 5 tahun, serta audit kelistrikan & pompa setiap 6 bulan."
+        )
+        _bim7dAiState.value = AiUiState.Success(insight)
+        _syncMessage.value = "Audit BIM 4D–7D & BGH (Mode Lokal SNI) berhasil disusun."
+    }
+
     fun request7DBimAiInsights() {
+        if (!isCloudAiAvailable) {
+            generateLocal7DBimAudit()
+            return
+        }
         val proj = activeProject.value
         viewModelScope.launch {
             _bim7dAiState.value = AiUiState.Loading
@@ -910,7 +940,7 @@ class MainViewModel(
                 _bim7dAiState.value = AiUiState.Success(insight)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "7D BIM AI insight timed out", e)
-                _bim7dAiState.value = AiUiState.Error("Permintaan optimasi 7D habis waktu. Coba lagi.")
+                _bim7dAiState.value = AiUiState.Error("Permintaan optimasi AI 7D habis waktu. Gunakan tombol Audit Lokal SNI di bawah.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

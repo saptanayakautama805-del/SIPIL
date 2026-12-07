@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -192,9 +193,23 @@ fun InteractiveLive3DHouseViewport(
     }
 }
 
+private fun scaleForDisplay(bmp: Bitmap, maxDim: Int = 2048): Bitmap {
+    val w = bmp.width
+    val h = bmp.height
+    if (w <= maxDim && h <= maxDim) return bmp
+    val ratio = minOf(maxDim.toFloat() / w, maxDim.toFloat() / h)
+    return Bitmap.createScaledBitmap(
+        bmp,
+        (w * ratio).toInt().coerceAtLeast(1),
+        (h * ratio).toInt().coerceAtLeast(1),
+        true
+    )
+}
+
 @Composable
 fun RealVideoStudioScreen(
-    viewModel: MainViewModel
+    viewModel: MainViewModel,
+    extraFooterContent: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
     val designResult by viewModel.fullDesignResult.collectAsStateWithLifecycle()
@@ -494,16 +509,16 @@ fun RealVideoStudioScreen(
             }
         }
 
-        // 3. AI Photorealistic Render Keyframe (Lumion / Enscape Still + MP4 Finale)
+        // 3. AI 4K Real-World Architectural Photography (Non-CGI / Non-Animated)
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                        Text("Render Fotorealistis AI (Kualitas Arsitektur Nyata)", style = MaterialTheme.typography.titleMedium)
+                        Text("Foto Arsitektur 4K Realistis (Non-Animasi)", style = MaterialTheme.typography.titleMedium)
                     }
                     Text(
-                        "Menghasilkan gambar render fotorealistis 16:9 dari model bangunan & atmosfer pilihan Anda. Jika aktif, frame fotorealistis otomatis digabungkan sebagai adegan penutup video MP4.",
+                        "Menghasilkan foto arsitektur realistis resolusi 4K UHD (16:9, bergaya fotografi DSLR nyata termasuk figur manusia natural — bukan animasi atau CGI). Dapat disimpan sebagai PNG 4K atau disisipkan di akhir video MP4.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -517,27 +532,69 @@ fun RealVideoStudioScreen(
                         if (photoRenderState is AiUiState.Loading) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
                             Spacer(Modifier.width(8.dp))
-                            Text("Merender Visual Fotorealistis AI...")
+                            Text("Memotret Visual 4K Realistis...")
                         } else {
                             Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Render Foto Realistis AI (${atmosphere.label})")
+                            Text("Buat Foto Realistis 4K (${atmosphere.label})")
                         }
                     }
 
                     when (val pst = photoRenderState) {
                         is AiUiState.Success -> {
+                            val displayBitmap = remember(pst.data) { scaleForDisplay(pst.data).asImageBitmap() }
                             Image(
-                                bitmap = pst.data.asImageBitmap(),
-                                contentDescription = "Hasil Render Fotorealistis AI",
+                                bitmap = displayBitmap,
+                                contentDescription = "Hasil Foto Arsitektur 4K Realistis",
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .aspectRatio(16f / 9f)
                                     .clip(RoundedCornerShape(12.dp)),
                                 contentScale = ContentScale.Crop
                             )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Resolusi Asli: ${pst.data.width} × ${pst.data.height} px",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Surface(
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = if (pst.data.width >= 3000) "4K UHD" else "HD/2K",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val pngUri = ReportExporter.exportBitmapPng(context, pst.data)
+                                    ReportExporter.shareFile(
+                                        context,
+                                        pngUri,
+                                        "image/png",
+                                        "Simpan / Bagikan Foto 4K (.PNG)"
+                                    )
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("export_4k_photo_png_button")
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Simpan / Bagikan Foto 4K (.PNG)")
+                            }
                             Text(
-                                "Render AI berhasil! Kini tekan tombol Ekspor Video (.MP4) di atas untuk menyisipkan visual fotorealistis ini ke video walkthrough.",
+                                "Foto 4K siap! Tekan tombol Ekspor Video (.MP4) di atas jika ingin menyisipkan foto ini sebagai penutup video walkthrough.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.tertiary
                             )
@@ -558,6 +615,12 @@ fun RealVideoStudioScreen(
                         else -> Unit
                     }
                 }
+            }
+        }
+
+        if (extraFooterContent != null) {
+            item {
+                extraFooterContent()
             }
         }
     }

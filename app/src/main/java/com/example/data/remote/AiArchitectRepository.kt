@@ -153,12 +153,25 @@ class AiArchitectRepository {
 
     private val imageRenderModel by lazy {
         Firebase.ai.generativeModel(
+            modelName = "gemini-3-pro-image",
+            generationConfig = generationConfig {
+                responseModalities = listOf(ResponseModality.IMAGE)
+                imageConfig = ImageConfig.builder()
+                    .setAspectRatio(AspectRatio.LANDSCAPE_16x9)
+                    .setImageSize(ImageSize.SIZE_4K)
+                    .build()
+            }
+        )
+    }
+
+    private val fallbackImageRenderModel by lazy {
+        Firebase.ai.generativeModel(
             modelName = "gemini-nano-banana-2.1",
             generationConfig = generationConfig {
                 responseModalities = listOf(ResponseModality.IMAGE)
                 imageConfig = ImageConfig.builder()
                     .setAspectRatio(AspectRatio.LANDSCAPE_16x9)
-                    .setImageSize(ImageSize.SIZE_1K)
+                    .setImageSize(ImageSize.SIZE_2K)
                     .build()
             }
         )
@@ -302,25 +315,51 @@ class AiArchitectRepository {
     ): Bitmap {
         ensureFirebaseConfigured()
         val atmosphereDesc = when (atmosphere) {
-            AtmospherePreset.CERAH_PAGI -> "crisp tropical morning sunlight, clear blue sky, soft realistic shadows, lush palm trees, sparkling reflecting pool"
-            AtmospherePreset.GOLDEN_HOUR -> "dramatic warm golden hour sunset lighting, amber sky reflections on floor-to-ceiling architectural glass, long cinematic shadows"
-            AtmospherePreset.MALAM_ARSITEKTURAL -> "architectural twilight night photography, deep indigo sky, warm glowing interior LED lighting visible through glass windows, recessed landscape uplights, water reflection"
-            AtmospherePreset.HUJAN_TROPIS -> "tropical rainy afternoon mood, wet glossy stone terrace reflecting warm interior light, misty overcast atmosphere, lush wet greenery"
+            AtmospherePreset.CERAH_PAGI -> "crisp natural tropical morning daylight at 08:30 AM, authentic blue sky with thin cirrus clouds, soft natural sunlight shadows, real water reflections in courtyard pool"
+            AtmospherePreset.GOLDEN_HOUR -> "real late-afternoon golden hour photography at 17:15, warm low sun grazing exterior travertine and teak facade, warm interior pendant lights visible through clear glass windows"
+            AtmospherePreset.MALAM_ARSITEKTURAL -> "authentic twilight architectural photography 20 minutes after sunset, deep cobalt sky, realistic 3000K interior warm lighting illuminating living room furniture inside through real glass, subtle landscape bollard lights"
+            AtmospherePreset.HUJAN_TROPIS -> "authentic post-rain tropical afternoon photography, overcast diffused soft sky, real wet dark basalt pavers and damp driveway asphalt reflecting warm porch lights, wet lush tropical leaves"
         }
         val prompt = """
-            Photorealistic Lumion 3D architectural exterior visualization of a modern Indonesian ${spec.floors}-story building named "${spec.projectName}",
-            ${spec.widthM.toInt()}m wide by ${spec.depthM.toInt()}m deep (${spec.totalAreaSqm.toInt()} sqm),
-            structural frame using ${spec.structuralSystem.label}, ${spec.roofType.label}, ${spec.wallMaterial.label}.
-            Camera angle: $cameraAngleLabel, eye-level architectural photography, 24mm tilt-shift lens, ultra-detailed PBR concrete, natural timber soffit, glass mullions, manicured tropical garden, realistic global illumination, $atmosphereDesc.
-            No text, no watermarks, no UI overlays.
+            Authentic real-world 4K UHD architectural DSLR photograph of a newly built real Indonesian ${spec.floors}-story residence ("${spec.projectName}", ${spec.widthM.toInt()}m × ${spec.depthM.toInt()}m, ${spec.totalAreaSqm.toInt()} m²), featuring ${spec.structuralSystem.label}, ${spec.roofType.label}, and ${spec.wallMaterial.label}.
+            Shot on full-frame Canon EOS R5 with 24mm f/5.6 TS-E tilt-shift architectural lens, ISO 100, crisp optical sharpness, natural dynamic range and subtle real-camera lens physics.
+            Include 2 candid real Indonesian people in natural everyday clothing (for example an architect in a crisp linen shirt holding paper blueprints conversing naturally with a homeowner near the front stone walkway) with completely authentic natural skin texture, pores, realistic facial features, natural hair, realistic clothing folds, and physically accurate contact shadows.
+            Every material must look genuinely built and photographed in real life: subtle natural variation in weathered teakwood soffit, authentic concrete/plaster micro-grain, real Low-E glass reflections showing trees and sky, organic tropical frangipani and palm trees with natural leaf imperfections, real Indonesian residential neighborhood context.
+            Camera viewpoint: $cameraAngleLabel, eye-level editorial architectural magazine photography.
+            Lighting & weather: $atmosphereDesc.
+            CRITICAL: Strictly indistinguishable from an unedited real-life photograph. NO 3D render look, NO CGI, NO Lumion/V-Ray look, NO animation, NO cartoon, NO plastic skin, NO text or watermarks.
         """.trimIndent()
 
-        return withTimeout(60_000L) {
-            val response = imageRenderModel.generateContent(prompt)
-            response.candidates.firstOrNull()?.content?.parts
-                ?.filterIsInstance<ImagePart>()
-                ?.firstOrNull()?.image
-                ?: throw IllegalStateException("Model gambar AI tidak mengembalikan frame render.")
+        return try {
+            withTimeout(45_000L) {
+                val response = imageRenderModel.generateContent(prompt)
+                response.candidates.firstOrNull()?.content?.parts
+                    ?.filterIsInstance<ImagePart>()
+                    ?.firstOrNull()?.image
+                    ?: throw IllegalStateException("Model gambar 4K tidak mengembalikan frame.")
+            }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "4K primary image model timed out, failing over to 2K fallback", e)
+            withTimeout(35_000L) {
+                val response = fallbackImageRenderModel.generateContent(prompt)
+                response.candidates.firstOrNull()?.content?.parts
+                    ?.filterIsInstance<ImagePart>()
+                    ?.firstOrNull()?.image
+                    ?: throw IllegalStateException("Model gambar AI tidak mengembalikan frame render.")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientError(e)) throw e
+            Log.w(TAG, "4K primary image model hit transient error, failing over", e)
+            withTimeout(35_000L) {
+                val response = fallbackImageRenderModel.generateContent(prompt)
+                response.candidates.firstOrNull()?.content?.parts
+                    ?.filterIsInstance<ImagePart>()
+                    ?.firstOrNull()?.image
+                    ?: throw IllegalStateException("Model gambar AI tidak mengembalikan frame render.")
+            }
         }
     }
 }
