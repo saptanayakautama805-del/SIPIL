@@ -30,6 +30,7 @@ import com.example.domain.FullBuildingDesignResult
 import com.example.domain.FullDesignInput
 import com.example.domain.MaterialComparator
 import com.example.domain.MaterialOptionComparison
+import com.example.domain.RenderEngineMode
 import com.example.domain.RoofDesignChoice
 import com.example.domain.SniFullBuildingDesigner
 import com.example.domain.SteelInput
@@ -1083,7 +1084,8 @@ class MainViewModel(
 
     fun requestPhotorealisticRender(
         atmosphere: AtmospherePreset,
-        cameraMode: CameraPathMode
+        cameraMode: CameraPathMode,
+        renderEngine: RenderEngineMode = RenderEngineMode.D5_RAYTRACE
     ) {
         val spec = activeGeometrySpec()
         viewModelScope.launch {
@@ -1092,7 +1094,8 @@ class MainViewModel(
                 val bmp = aiRepository.generatePhotorealisticRender(
                     spec = spec,
                     atmosphere = atmosphere,
-                    cameraAngleLabel = cameraMode.label
+                    cameraAngleLabel = cameraMode.label,
+                    renderEngine = renderEngine
                 )
                 _photorealisticRenderState.value = AiUiState.Success(bmp)
             } catch (e: TimeoutCancellationException) {
@@ -1113,7 +1116,8 @@ class MainViewModel(
         context: Context,
         atmosphere: AtmospherePreset,
         cameraMode: CameraPathMode,
-        sunAzimuthDeg: Float
+        sunAzimuthDeg: Float,
+        renderEngine: RenderEngineMode = RenderEngineMode.D5_RAYTRACE
     ) {
         val spec = activeGeometrySpec()
         val aiBitmap = (photorealisticRenderState.value as? AiUiState.Success)?.data
@@ -1127,12 +1131,13 @@ class MainViewModel(
                     cameraMode = cameraMode,
                     sunAzimuthDeg = sunAzimuthDeg,
                     aiRenderBitmap = aiBitmap,
+                    renderEngine = renderEngine,
                     onProgress = { prog ->
                         _videoExportState.value = VideoExportUiState.Encoding(prog)
                     }
                 )
                 _videoExportState.value = VideoExportUiState.Success(uri)
-                _syncMessage.value = "Video walkthrough MP4 berhasil dirender & siap dibagikan!"
+                _syncMessage.value = "Video walkthrough HD MP4 berhasil dirender & siap dibagikan!"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

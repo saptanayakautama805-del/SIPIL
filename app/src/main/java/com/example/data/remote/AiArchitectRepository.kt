@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.util.Log
 import com.example.domain.AtmospherePreset
 import com.example.domain.BuildingGeometrySpec
+import com.example.domain.RenderEngineMode
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
@@ -311,23 +312,29 @@ class AiArchitectRepository {
     suspend fun generatePhotorealisticRender(
         spec: BuildingGeometrySpec,
         atmosphere: AtmospherePreset,
-        cameraAngleLabel: String
+        cameraAngleLabel: String,
+        renderEngine: RenderEngineMode = RenderEngineMode.D5_RAYTRACE
     ): Bitmap {
         ensureFirebaseConfigured()
         val atmosphereDesc = when (atmosphere) {
-            AtmospherePreset.CERAH_PAGI -> "crisp natural tropical morning daylight at 08:30 AM, authentic blue sky with thin cirrus clouds, soft natural sunlight shadows, real water reflections in courtyard pool"
-            AtmospherePreset.GOLDEN_HOUR -> "real late-afternoon golden hour photography at 17:15, warm low sun grazing exterior travertine and teak facade, warm interior pendant lights visible through clear glass windows"
-            AtmospherePreset.MALAM_ARSITEKTURAL -> "authentic twilight architectural photography 20 minutes after sunset, deep cobalt sky, realistic 3000K interior warm lighting illuminating living room furniture inside through real glass, subtle landscape bollard lights"
-            AtmospherePreset.HUJAN_TROPIS -> "authentic post-rain tropical afternoon photography, overcast diffused soft sky, real wet dark basalt pavers and damp driveway asphalt reflecting warm porch lights, wet lush tropical leaves"
+            AtmospherePreset.CERAH_PAGI -> "crisp natural tropical morning daylight at 08:30 AM, authentic blue sky with volumetric cumulus clouds, crisp natural sun shadows, planar sky reflections in courtyard pool"
+            AtmospherePreset.GOLDEN_HOUR -> "real late-afternoon golden hour photography at 17:15, warm low sunbeams grazing exterior travertine, weathered teak louvers and plaster facade, warm 2700K interior pendant lights glowing through clear Low-E glass"
+            AtmospherePreset.MALAM_ARSITEKTURAL -> "authentic blue-hour twilight architectural photography 20 minutes after sunset, deep cobalt sky, warm 3000K architectural recessed soffit lights and interior pendant illumination visible through glass, glowing underwater pool lights and pathway bollards"
+            AtmospherePreset.HUJAN_TROPIS -> "authentic post-rain tropical afternoon photography, soft overcast HDRI sky, wet dark andesite/basalt pavers and damp driveway reflecting warm porch lights, glistening wet tropical leaves"
+        }
+        val engineLook = when (renderEngine) {
+            RenderEngineMode.D5_RAYTRACE -> "Engine benchmark: D5 Render 2.9 Path-Traced Global Illumination + ReSTIR real-world light bounce, ultra-accurate caustics in pool water, physically calibrated PBR micro-roughness, subtle depth-of-field bokeh, shot on Canon EOS R5 24mm f/5.6 TS-E tilt-shift lens."
+            RenderEngineMode.LUMION_CINEMA -> "Engine benchmark: Lumion Pro Hyperlight 8 + HDRI Real Skies volumetric atmosphere, realistic aerial perspective haze, planar mirror water reflections, wind-kissed organic tropical palms and frangipani trees, editorial ArchDaily photography on full-frame 24mm f/4 tilt-shift lens."
+            RenderEngineMode.TWILIGHT_LUX -> "Engine benchmark: Architectural Digest Luxury Dusk Study, balanced ambient sky light + 2700K warm architectural wall-washers, crisp interior/exterior light contrast, subtle natural lens bloom on warm fixtures, Phase One XF IQ4 150MP medium-format architectural clarity."
         }
         val prompt = """
-            Authentic real-world 4K UHD architectural DSLR photograph of a newly built real Indonesian ${spec.floors}-story residence ("${spec.projectName}", ${spec.widthM.toInt()}m × ${spec.depthM.toInt()}m, ${spec.totalAreaSqm.toInt()} m²), featuring ${spec.structuralSystem.label}, ${spec.roofType.label}, and ${spec.wallMaterial.label}.
-            Shot on full-frame Canon EOS R5 with 24mm f/5.6 TS-E tilt-shift architectural lens, ISO 100, crisp optical sharpness, natural dynamic range and subtle real-camera lens physics.
-            Include 2 candid real Indonesian people in natural everyday clothing (for example an architect in a crisp linen shirt holding paper blueprints conversing naturally with a homeowner near the front stone walkway) with completely authentic natural skin texture, pores, realistic facial features, natural hair, realistic clothing folds, and physically accurate contact shadows.
-            Every material must look genuinely built and photographed in real life: subtle natural variation in weathered teakwood soffit, authentic concrete/plaster micro-grain, real Low-E glass reflections showing trees and sky, organic tropical frangipani and palm trees with natural leaf imperfections, real Indonesian residential neighborhood context.
-            Camera viewpoint: $cameraAngleLabel, eye-level editorial architectural magazine photography.
-            Lighting & weather: $atmosphereDesc.
-            CRITICAL: Strictly indistinguishable from an unedited real-life photograph. NO 3D render look, NO CGI, NO Lumion/V-Ray look, NO animation, NO cartoon, NO plastic skin, NO text or watermarks.
+            Ultra-high-resolution 4K UHD architectural photography of a newly built real Indonesian ${spec.floors}-story residence ("${spec.projectName}", ${spec.widthM.toInt()}m × ${spec.depthM.toInt()}m, ${spec.totalAreaSqm.toInt()} m²), featuring ${spec.structuralSystem.label}, ${spec.roofType.label}, and ${spec.wallMaterial.label}.
+            $engineLook
+            Include 2 candid real Indonesian people in natural everyday clothing (such as an architect in a crisp linen shirt conversing naturally with a homeowner along the stone garden walkway) with completely authentic skin texture, pores, natural facial expressions, realistic hair, natural fabric folds, and grounded contact shadows.
+            PBR Material fidelity: genuine grain in brushed concrete, subtle mortar seams, authentic weathered teakwood soffit, Low-E glass showing true sky/foliage reflections and furnished interior depth, realistic tropical garden with organic leaf imperfections and subtle surface weathering.
+            Camera viewpoint: $cameraAngleLabel, eye-level perspective with vertical architectural lines strictly straight.
+            Lighting & atmosphere: $atmosphereDesc.
+            CRITICAL: Indistinguishable from a real-life architectural photograph. NO toy/animation look, NO plastic skin, NO cartoonish saturation, NO text or watermarks.
         """.trimIndent()
 
         return try {

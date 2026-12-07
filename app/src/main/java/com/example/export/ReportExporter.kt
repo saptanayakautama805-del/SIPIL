@@ -1,5 +1,6 @@
 package com.example.export
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -7,6 +8,9 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import com.example.core.Formatters
 import com.example.data.local.CalculationEntity
@@ -401,6 +405,38 @@ object ReportExporter {
             bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, fos)
         }
         return toFileUri(context, outFile)
+    }
+
+    fun saveBitmapToGallery(
+        context: Context,
+        bitmap: android.graphics.Bitmap,
+        fileNamePrefix: String = "SipilNusa_D5_Lumion_4K"
+    ): Uri? {
+        val displayName = "${fileNamePrefix}_${System.currentTimeMillis()}.png"
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/SipilNusa")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+        }
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+        return try {
+            resolver.openOutputStream(uri)?.use { out ->
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+            } ?: return null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            }
+            uri
+        } catch (_: Exception) {
+            runCatching { resolver.delete(uri, null, null) }
+            null
+        }
     }
 
     fun exportFullDesignRabExcelXlsx(

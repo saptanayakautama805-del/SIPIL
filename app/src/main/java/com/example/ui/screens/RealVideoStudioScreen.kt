@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -80,6 +81,7 @@ import com.example.domain.AtmospherePreset
 import com.example.domain.BuildingGeometrySpec
 import com.example.domain.CameraPathMode
 import com.example.domain.LumionSceneRenderer
+import com.example.domain.RenderEngineMode
 import com.example.export.ReportExporter
 import com.example.ui.AiUiState
 import com.example.ui.MainViewModel
@@ -96,6 +98,7 @@ fun InteractiveLive3DHouseViewport(
     manualPitchDeg: Float,
     zoomScale: Float,
     sunAzimuthDeg: Float,
+    renderEngine: RenderEngineMode = RenderEngineMode.D5_RAYTRACE,
     onDragOrbitAndPitch: (deltaOrbitDeg: Float, deltaPitchDeg: Float) -> Unit,
     onZoomChange: (Float) -> Unit,
     onResetCamera: () -> Unit,
@@ -128,7 +131,8 @@ fun InteractiveLive3DHouseViewport(
                     cameraMode = cameraMode,
                     showWatermark = true,
                     manualPitchDeg = manualPitchDeg,
-                    zoomScale = zoomScale
+                    zoomScale = zoomScale,
+                    renderEngine = renderEngine
                 )
             }
         }
@@ -224,6 +228,7 @@ fun RealVideoStudioScreen(
 
     var atmosphere by remember { mutableStateOf(AtmospherePreset.CERAH_PAGI) }
     var cameraMode by remember { mutableStateOf(CameraPathMode.ORBIT_HERO) }
+    var renderEngine by remember { mutableStateOf(RenderEngineMode.D5_RAYTRACE) }
     var isPlayingWalkthrough by remember { mutableStateOf(true) }
     var cameraProgress by remember { mutableFloatStateOf(0.12f) }
     var manualOrbitDeg by remember { mutableFloatStateOf(28f) }
@@ -318,6 +323,7 @@ fun RealVideoStudioScreen(
                         manualPitchDeg = manualPitchDeg,
                         zoomScale = zoomScale,
                         sunAzimuthDeg = sunAzimuthDeg,
+                        renderEngine = renderEngine,
                         onDragOrbitAndPitch = { dOrbit, dPitch ->
                             manualOrbitDeg = ((manualOrbitDeg + dOrbit + 540f) % 360f) - 180f
                             manualPitchDeg = (manualPitchDeg + dPitch).coerceIn(-16f, 40f)
@@ -361,6 +367,19 @@ fun RealVideoStudioScreen(
                         }
                     }
 
+                    // Render Engine Preset (D5 Raytrace vs Lumion Real Skies vs Architectural Lux)
+                    Text("Engine Pencahayaan (Setara Lumion & D5 Render):", style = MaterialTheme.typography.labelLarge)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(RenderEngineMode.entries) { engine ->
+                            FilterChip(
+                                selected = renderEngine == engine,
+                                onClick = { renderEngine = engine },
+                                label = { Text(engine.label) },
+                                modifier = Modifier.testTag("render_engine_${engine.name}")
+                            )
+                        }
+                    }
+
                     // Camera Path Selector
                     Text("Mode Gerak Kamera Sinematik:", style = MaterialTheme.typography.labelLarge)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -374,7 +393,7 @@ fun RealVideoStudioScreen(
                     }
 
                     // Atmosphere & Lighting Presets
-                    Text("Atmosfer & Pencahayaan Real-Time:", style = MaterialTheme.typography.labelLarge)
+                    Text("Atmosfer & Real Skies:", style = MaterialTheme.typography.labelLarge)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(AtmospherePreset.entries) { preset ->
                             FilterChip(
@@ -420,7 +439,7 @@ fun RealVideoStudioScreen(
                         Text("Ekspor Video Walkthrough Nyata (.MP4)", style = MaterialTheme.typography.titleMedium)
                     }
                     Text(
-                        "Merender video animasi kamera H.264/MP4 berkualitas HD (640×360, 24 fps) lengkap dengan bayangan matahari, refleksi kolam, dan efek atmosfer pilihan Anda.",
+                        "Merender video walkthrough H.264/MP4 kualitas HD (1280×720, 30 fps) dengan awan Real Skies, refleksi kolam planar, pencahayaan ${renderEngine.label}, dan atmosfer pilihan Anda.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -431,7 +450,8 @@ fun RealVideoStudioScreen(
                                 context = context,
                                 atmosphere = atmosphere,
                                 cameraMode = cameraMode,
-                                sunAzimuthDeg = sunAzimuthDeg
+                                sunAzimuthDeg = sunAzimuthDeg,
+                                renderEngine = renderEngine
                             )
                         },
                         enabled = videoExportState !is VideoExportUiState.Encoding,
@@ -509,22 +529,22 @@ fun RealVideoStudioScreen(
             }
         }
 
-        // 3. AI 4K Real-World Architectural Photography (Non-CGI / Non-Animated)
+        // 3. AI 4K Raytraced Real-World Render (D5 Render GI & Lumion Real Skies)
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                        Text("Foto Arsitektur 4K Realistis (Non-Animasi)", style = MaterialTheme.typography.titleMedium)
+                        Text("Render 4K Setara Lumion & D5 Render", style = MaterialTheme.typography.titleMedium)
                     }
                     Text(
-                        "Menghasilkan foto arsitektur realistis resolusi 4K UHD (16:9, bergaya fotografi DSLR nyata termasuk figur manusia natural — bukan animasi atau CGI). Dapat disimpan sebagai PNG 4K atau disisipkan di akhir video MP4.",
+                        "Menghasilkan render arsitektur 4K UHD dengan Global Illumination (${renderEngine.label}), material PBR alami, pantulan kaca & air, dan figur manusia realistis nyata (bukan animasi). Dapat disimpan ke Galeri atau disisipkan di akhir video MP4.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     Button(
-                        onClick = { viewModel.requestPhotorealisticRender(atmosphere, cameraMode) },
+                        onClick = { viewModel.requestPhotorealisticRender(atmosphere, cameraMode, renderEngine) },
                         enabled = photoRenderState !is AiUiState.Loading,
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
                         modifier = Modifier.fillMaxWidth().testTag("generate_ai_photoreal_button")
@@ -532,11 +552,11 @@ fun RealVideoStudioScreen(
                         if (photoRenderState is AiUiState.Loading) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
                             Spacer(Modifier.width(8.dp))
-                            Text("Memotret Visual 4K Realistis...")
+                            Text("Merender 4K (${renderEngine.badgeText})...")
                         } else {
                             Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Buat Foto Realistis 4K (${atmosphere.label})")
+                            Text("Render 4K ${renderEngine.badgeText} (${atmosphere.label})")
                         }
                     }
 
@@ -545,7 +565,7 @@ fun RealVideoStudioScreen(
                             val displayBitmap = remember(pst.data) { scaleForDisplay(pst.data).asImageBitmap() }
                             Image(
                                 bitmap = displayBitmap,
-                                contentDescription = "Hasil Foto Arsitektur 4K Realistis",
+                                contentDescription = "Hasil Render Arsitektur 4K Setara Lumion & D5 Render",
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .aspectRatio(16f / 9f)
@@ -575,26 +595,48 @@ fun RealVideoStudioScreen(
                                     )
                                 }
                             }
-                            OutlinedButton(
-                                onClick = {
-                                    val pngUri = ReportExporter.exportBitmapPng(context, pst.data)
-                                    ReportExporter.shareFile(
-                                        context,
-                                        pngUri,
-                                        "image/png",
-                                        "Simpan / Bagikan Foto 4K (.PNG)"
-                                    )
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("export_4k_photo_png_button")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Simpan / Bagikan Foto 4K (.PNG)")
+                                Button(
+                                    onClick = {
+                                        val savedUri = ReportExporter.saveBitmapToGallery(context, pst.data)
+                                        Toast.makeText(
+                                            context,
+                                            if (savedUri != null) "Render 4K tersimpan di Galeri (Pictures/SipilNusa)." else "Gagal menyimpan ke Galeri.",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("save_4k_gallery_button")
+                                ) {
+                                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Simpan Galeri", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val pngUri = ReportExporter.exportBitmapPng(context, pst.data)
+                                        ReportExporter.shareFile(
+                                            context,
+                                            pngUri,
+                                            "image/png",
+                                            "Bagikan Render 4K (.PNG)"
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("export_4k_photo_png_button")
+                                ) {
+                                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Bagikan PNG", maxLines = 1)
+                                }
                             }
                             Text(
-                                "Foto 4K siap! Tekan tombol Ekspor Video (.MP4) di atas jika ingin menyisipkan foto ini sebagai penutup video walkthrough.",
+                                "Render 4K siap! Tekan tombol Ekspor Video (.MP4) di atas jika ingin menyisipkan render ini sebagai adegan penutup video HD walkthrough.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.tertiary
                             )

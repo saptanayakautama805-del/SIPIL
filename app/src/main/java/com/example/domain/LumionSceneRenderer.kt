@@ -27,7 +27,13 @@ enum class CameraPathMode(val label: String) {
     AERIAL_DRONE("Drone Aerial")
 }
 
-private class RenderScratch(maxFaces: Int = 360) {
+enum class RenderEngineMode(val label: String, val badgeText: String) {
+    D5_RAYTRACE("D5 Raytrace GI", "D5 GI 4K"),
+    LUMION_CINEMA("Lumion Real Skies", "LUMION PRO"),
+    TWILIGHT_LUX("Architectural Lux", "LUX STUDIO")
+}
+
+private class RenderScratch(maxFaces: Int = 900) {
     val capacity = maxFaces
     val x0 = FloatArray(maxFaces)
     val y0 = FloatArray(maxFaces)
@@ -135,7 +141,8 @@ object LumionSceneRenderer {
         cameraMode: CameraPathMode,
         showWatermark: Boolean = true,
         manualPitchDeg: Float = 0f,
-        zoomScale: Float = 1.0f
+        zoomScale: Float = 1.0f,
+        renderEngine: RenderEngineMode = RenderEngineMode.D5_RAYTRACE
     ) {
         if (width <= 2f || height <= 2f) return
 
@@ -145,7 +152,7 @@ object LumionSceneRenderer {
         val sp = s.strokePaint
         p.shader = null
 
-        // 1. Sky Dome
+        // 1. Real Skies Sky Dome + Volumetric Cloud Layer
         val skyColors = when (atmosphere) {
             AtmospherePreset.CERAH_PAGI -> skyMorning
             AtmospherePreset.GOLDEN_HOUR -> skyGolden
@@ -153,14 +160,14 @@ object LumionSceneRenderer {
             AtmospherePreset.HUJAN_TROPIS -> skyRain
         }
         p.shader = LinearGradient(
-            0f, 0f, 0f, height * 0.65f,
+            0f, 0f, 0f, height * 0.68f,
             skyColors, skyStops,
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, width, height, p)
         p.shader = null
 
-        // Stars at night or sun glow
+        // Stars at night or volumetric Real Skies clouds & sun glow
         val sunRad = sunAzimuthDeg * (PI / 180.0)
         if (atmosphere == AtmospherePreset.MALAM_ARSITEKTURAL) {
             p.color = Color.argb(190, 230, 240, 255)
@@ -170,22 +177,44 @@ object LumionSceneRenderer {
                 val r = if (i % 5 == 0) 2.2f else 1.2f
                 canvas.drawCircle(sx, sy, r, p)
             }
-        } else if (!atmosphere.hasRain) {
-            val sunScreenX = width * (0.5f + 0.38f * cos(sunRad).toFloat())
-            val sunScreenY = height * (if (atmosphere == AtmospherePreset.GOLDEN_HOUR) 0.34f else 0.20f)
-            val sunColor = if (atmosphere == AtmospherePreset.GOLDEN_HOUR) {
-                Color.argb(195, 255, 196, 102)
-            } else {
-                Color.argb(175, 255, 248, 220)
+        } else {
+            // Soft Real Skies cumulus puffs drifting smoothly with cameraProgress
+            val cloudAlpha = when (atmosphere) {
+                AtmospherePreset.HUJAN_TROPIS -> 95
+                AtmospherePreset.GOLDEN_HOUR -> 72
+                else -> 88
             }
-            p.shader = RadialGradient(
-                sunScreenX, sunScreenY, width * 0.22f,
-                intArrayOf(sunColor, Color.argb(55, 255, 220, 150), Color.TRANSPARENT),
-                sunStops,
-                Shader.TileMode.CLAMP
-            )
-            canvas.drawCircle(sunScreenX, sunScreenY, width * 0.22f, p)
-            p.shader = null
+            val cloudR = if (atmosphere == AtmospherePreset.GOLDEN_HOUR) 255 else if (atmosphere.hasRain) 185 else 248
+            val cloudG = if (atmosphere == AtmospherePreset.GOLDEN_HOUR) 216 else if (atmosphere.hasRain) 196 else 251
+            val cloudB = if (atmosphere == AtmospherePreset.GOLDEN_HOUR) 186 else if (atmosphere.hasRain) 208 else 255
+            p.color = Color.argb(cloudAlpha, cloudR, cloudG, cloudB)
+            val drift = cameraProgress * width * 0.14f
+            for (cIdx in 0..4) {
+                val cx = ((cIdx * 0.24f + 0.08f) * width + drift) % (width * 1.15f) - width * 0.08f
+                val cy = height * (0.11f + (cIdx % 3) * 0.065f)
+                val cr = width * (0.075f + (cIdx % 2) * 0.032f)
+                canvas.drawCircle(cx, cy, cr, p)
+                canvas.drawCircle(cx + cr * 0.72f, cy + cr * 0.14f, cr * 0.74f, p)
+                canvas.drawCircle(cx - cr * 0.68f, cy + cr * 0.18f, cr * 0.66f, p)
+            }
+
+            if (!atmosphere.hasRain) {
+                val sunScreenX = width * (0.5f + 0.38f * cos(sunRad).toFloat())
+                val sunScreenY = height * (if (atmosphere == AtmospherePreset.GOLDEN_HOUR) 0.34f else 0.20f)
+                val sunColor = if (atmosphere == AtmospherePreset.GOLDEN_HOUR) {
+                    Color.argb(210, 255, 196, 102)
+                } else {
+                    Color.argb(185, 255, 248, 224)
+                }
+                p.shader = RadialGradient(
+                    sunScreenX, sunScreenY, width * 0.26f,
+                    intArrayOf(sunColor, Color.argb(65, 255, 220, 150), Color.TRANSPARENT),
+                    sunStops,
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawCircle(sunScreenX, sunScreenY, width * 0.26f, p)
+                p.shader = null
+            }
         }
 
         // 2. Camera Rig Setup (Orbit, Pitch Tilt & Zoom)
@@ -275,6 +304,24 @@ object LumionSceneRenderer {
         canvas.drawRect(0f, horizonY, width, height, p)
         p.shader = null
 
+        // Atmospheric Aerial Perspective Horizon Haze (Lumion / D5 Depth Fog)
+        val hazeAlpha = if (atmosphere == AtmospherePreset.MALAM_ARSITEKTURAL) 80 else 115
+        val hazeColor = when (atmosphere) {
+            AtmospherePreset.GOLDEN_HOUR -> Color.argb(hazeAlpha, 252, 206, 156)
+            AtmospherePreset.MALAM_ARSITEKTURAL -> Color.argb(hazeAlpha, 26, 44, 72)
+            AtmospherePreset.HUJAN_TROPIS -> Color.argb(hazeAlpha, 158, 174, 186)
+            AtmospherePreset.CERAH_PAGI -> Color.argb(hazeAlpha, 208, 232, 248)
+        }
+        p.shader = LinearGradient(
+            0f, horizonY - height * 0.08f,
+            0f, horizonY + height * 0.09f,
+            intArrayOf(Color.TRANSPARENT, hazeColor, Color.TRANSPARENT),
+            floatArrayOf(0f, 0.5f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, horizonY - height * 0.08f, width, horizonY + height * 0.09f, p)
+        p.shader = null
+
         fun drawImmediateQuad(
             ax: Float, ay: Float, az: Float,
             bx: Float, by: Float, bz: Float,
@@ -337,12 +384,12 @@ object LumionSceneRenderer {
             strokeColor = Color.argb(80, 30, 41, 59)
         )
 
-        // Reflecting Pool in front-right terrace + subtle shimmer
+        // Reflecting Pool in front-right terrace + Planar Reflection + Underwater Caustics
         val poolColor = when (atmosphere) {
-            AtmospherePreset.CERAH_PAGI -> Color.rgb(42, 158, 212)
-            AtmospherePreset.GOLDEN_HOUR -> Color.rgb(208, 134, 96)
-            AtmospherePreset.MALAM_ARSITEKTURAL -> Color.rgb(24, 92, 138)
-            AtmospherePreset.HUJAN_TROPIS -> Color.rgb(72, 112, 132)
+            AtmospherePreset.CERAH_PAGI -> Color.rgb(36, 148, 204)
+            AtmospherePreset.GOLDEN_HOUR -> Color.rgb(194, 126, 92)
+            AtmospherePreset.MALAM_ARSITEKTURAL -> Color.rgb(18, 78, 126)
+            AtmospherePreset.HUJAN_TROPIS -> Color.rgb(68, 108, 128)
         }
         drawImmediateQuad(
             0.3f, 0.04f, hd + 0.65f,
@@ -350,18 +397,32 @@ object LumionSceneRenderer {
             hw + 1.8f, 0.04f, hd + 3.4f,
             0.3f, 0.04f, hd + 3.4f,
             fillColor = poolColor,
-            strokeColor = Color.argb(125, 255, 255, 255),
-            strokeW = 1.6f
+            strokeColor = Color.argb(145, 226, 232, 240),
+            strokeW = 2.0f
         )
 
-        // Animated water shimmer lines
-        sp.color = Color.argb(95, 255, 255, 255)
-        sp.strokeWidth = 1.3f
-        val waveShift = sin(cameraProgress * 4.0 * PI).toFloat() * 0.35f
-        for (r in 0..2) {
-            val wz = hd + 1.2f + r * 0.72f
-            val wx0 = 0.7f + waveShift + r * 0.25f
-            val wx1 = min(hw + 1.4f, wx0 + 1.6f)
+        // Subtle planar reflection of facade & warm lights inside water
+        val reflColor = if (atmosphere.isNight || renderEngine == RenderEngineMode.TWILIGHT_LUX) {
+            Color.argb(85, 255, 204, 120)
+        } else {
+            Color.argb(58, 235, 246, 255)
+        }
+        drawImmediateQuad(
+            0.7f, 0.045f, hd + 0.9f,
+            min(hw + 1.4f, 3.6f), 0.045f, hd + 0.9f,
+            min(hw + 1.4f, 3.6f), 0.045f, hd + 2.5f,
+            0.7f, 0.045f, hd + 2.5f,
+            fillColor = reflColor
+        )
+
+        // Animated water shimmer & caustics lines
+        sp.color = Color.argb(115, 255, 255, 255)
+        sp.strokeWidth = 1.4f
+        val waveShift = sin(cameraProgress * 4.0 * PI).toFloat() * 0.38f
+        for (r in 0..3) {
+            val wz = hd + 1.0f + r * 0.58f
+            val wx0 = 0.6f + waveShift + (r % 2) * 0.35f
+            val wx1 = min(hw + 1.5f, wx0 + 1.75f)
             val rx0 = projectX(wx0, 0.05f, wz); val ry0 = projectY(wx0, 0.05f, wz)
             val rx1 = projectX(wx1, 0.05f, wz); val ry1 = projectY(wx1, 0.05f, wz)
             if (!rx0.isNaN() && !rx1.isNaN()) {
@@ -471,12 +532,20 @@ object LumionSceneRenderer {
                         val dX1 = doorMid + doorW * 0.5f
                         val doorColor = shade(128, 76, 44, 0f, 0f, 1f)
                         s.addQuad(dX0, 0.22f, hd - 0.06f, dX1, 0.22f, hd - 0.06f, dX1, y0 + 2.35f, hd - 0.06f, dX0, y0 + 2.35f, hd - 0.06f, doorColor, Color.rgb(48, 28, 16), 2.2f)
-                        // Porch canopy above door
+                        // Warm recessed soffit glow under canopy + porch lights
                         val canopyY = y0 + 2.65f
                         val canopyColor = shade(frameR, frameG, frameB, 0f, 1f, 0.4f)
                         s.addQuad(wx0 - 0.2f, canopyY, hd - 0.1f, wx1 + 0.2f, canopyY, hd - 0.1f, wx1 + 0.2f, canopyY, hd + 1.15f, wx0 - 0.2f, canopyY, hd + 1.15f, canopyColor, slabStroke, 1.8f)
+                        // Architectural teak vertical louver accent next to entry
+                        val louverC = shade(138, 88, 52, 0f, 0f, 1f)
+                        s.addQuad(wx0 - 0.18f, y0 + 0.24f, hd - 0.09f, dX0 - 0.08f, y0 + 0.24f, hd - 0.09f, dX0 - 0.08f, y1 - 0.2f, hd - 0.09f, wx0 - 0.18f, y1 - 0.2f, hd - 0.09f, louverC, Color.argb(80, 42, 24, 14), 1.0f)
                     } else {
                         s.addQuad(wx0, winY0, hd - 0.08f, wx1, winY0, hd - 0.08f, wx1, winY1, hd - 0.08f, wx0, winY1, hd - 0.08f, glassColor, glassStroke, 2.0f)
+                        // Specular Sky Glint diagonal band + center mullion bar for Low-E realism
+                        val glintColor = Color.argb(68, 255, 255, 255)
+                        val midX = (wx0 + wx1) * 0.5f
+                        s.addTri(wx0 + 0.06f, winY0 + 0.08f, hd - 0.07f, midX, winY1 - 0.08f, hd - 0.07f, wx0 + 0.06f, winY1 - 0.08f, hd - 0.07f, glintColor)
+                        s.addQuad(midX - 0.03f, winY0, hd - 0.065f, midX + 0.03f, winY0, hd - 0.065f, midX + 0.03f, winY1, hd - 0.065f, midX - 0.03f, winY1, hd - 0.065f, glassStroke)
                     }
                     s.addQuad(wx1, winY0, -hd + 0.08f, wx0, winY0, -hd + 0.08f, wx0, winY1, -hd + 0.08f, wx1, winY1, -hd + 0.08f, glassColor, glassStroke, 2.0f)
                 }
@@ -633,11 +702,16 @@ object LumionSceneRenderer {
             }
         }
 
-        // 5. Tropical Architectural Trees around perimeter (no Pair/List allocations)
+        // 5. Layered Tropical Foliage + Architectural Scale Figures + Contact Shadows
         val foliageColor = when (atmosphere) {
-            AtmospherePreset.MALAM_ARSITEKTURAL -> Color.rgb(22, 56, 40)
-            AtmospherePreset.GOLDEN_HOUR -> Color.rgb(74, 114, 52)
-            else -> Color.rgb(48, 122, 62)
+            AtmospherePreset.MALAM_ARSITEKTURAL -> Color.rgb(20, 52, 38)
+            AtmospherePreset.GOLDEN_HOUR -> Color.rgb(72, 110, 50)
+            else -> Color.rgb(44, 118, 58)
+        }
+        val foliageHighlight = when (atmosphere) {
+            AtmospherePreset.MALAM_ARSITEKTURAL -> Color.argb(65, 58, 118, 92)
+            AtmospherePreset.GOLDEN_HOUR -> Color.argb(95, 224, 188, 92)
+            else -> Color.argb(90, 152, 218, 118)
         }
         val sway = sin(cameraProgress * 2.0 * PI).toFloat() * 0.14f
         for (tIdx in 0..2) {
@@ -652,16 +726,55 @@ object LumionSceneRenderer {
                 else -> -hd - 1.2f
             }
             val baseX = projectX(tx, 0f, tz); val baseY = projectY(tx, 0f, tz)
-            val topX = projectX(tx + sway, 3.6f, tz); val topY = projectY(tx + sway, 3.6f, tz)
+            val topX = projectX(tx + sway, 3.8f, tz); val topY = projectY(tx + sway, 3.8f, tz)
             if (!baseX.isNaN() && !topX.isNaN()) {
-                val treeHeightPx = max(12f, baseY - topY)
-                sp.color = Color.rgb(92, 66, 46)
-                sp.strokeWidth = (treeHeightPx * 0.09f).coerceIn(2f, 7f)
+                val treeHeightPx = max(14f, baseY - topY)
+                // Ground contact AO shadow under tree
+                p.color = Color.argb(68, 10, 16, 24)
+                canvas.drawOval(baseX - treeHeightPx * 0.38f, baseY - treeHeightPx * 0.08f, baseX + treeHeightPx * 0.38f, baseY + treeHeightPx * 0.08f, p)
+                sp.color = Color.rgb(86, 62, 44)
+                sp.strokeWidth = (treeHeightPx * 0.085f).coerceIn(2f, 7f)
                 canvas.drawLine(baseX, baseY, topX, topY + treeHeightPx * 0.35f, sp)
                 p.color = foliageColor
-                canvas.drawCircle(topX, topY + treeHeightPx * 0.18f, treeHeightPx * 0.38f, p)
-                p.color = Color.argb(75, 160, 220, 130)
-                canvas.drawCircle(topX - treeHeightPx * 0.08f, topY + treeHeightPx * 0.10f, treeHeightPx * 0.22f, p)
+                canvas.drawCircle(topX, topY + treeHeightPx * 0.22f, treeHeightPx * 0.36f, p)
+                canvas.drawCircle(topX - treeHeightPx * 0.20f, topY + treeHeightPx * 0.30f, treeHeightPx * 0.26f, p)
+                canvas.drawCircle(topX + treeHeightPx * 0.20f, topY + treeHeightPx * 0.28f, treeHeightPx * 0.25f, p)
+                p.color = foliageHighlight
+                canvas.drawCircle(topX - treeHeightPx * 0.06f, topY + treeHeightPx * 0.10f, treeHeightPx * 0.21f, p)
+            }
+        }
+
+        // Warm exterior landscape / porch light pools (Golden Hour, Twilight Lux, Night)
+        if (atmosphere.isNight || atmosphere == AtmospherePreset.GOLDEN_HOUR || renderEngine == RenderEngineMode.TWILIGHT_LUX) {
+            val lightX = projectX(-hw * 0.25f, 0.25f, hd + 1.1f)
+            val lightY = projectY(-hw * 0.25f, 0.25f, hd + 1.1f)
+            if (!lightX.isNaN()) {
+                val r = width * 0.09f
+                p.shader = RadialGradient(
+                    lightX, lightY, r,
+                    intArrayOf(Color.argb(120, 255, 206, 118), Color.TRANSPARENT),
+                    floatArrayOf(0f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawCircle(lightX, lightY, r, p)
+                p.shader = null
+            }
+        }
+
+        // Scaled architectural human figures on front walkway for true real-world scale
+        for (hIdx in 0..1) {
+            val hx = -hw * 0.35f + hIdx * 0.72f
+            val hz = hd + 1.6f + hIdx * 0.35f
+            val footX = projectX(hx, 0.05f, hz); val footY = projectY(hx, 0.05f, hz)
+            val headX = projectX(hx, 1.72f, hz); val headY = projectY(hx, 1.72f, hz)
+            if (!footX.isNaN() && !headX.isNaN()) {
+                val hPx = max(10f, footY - headY)
+                p.color = Color.argb(65, 10, 18, 28)
+                canvas.drawOval(footX - hPx * 0.16f, footY - hPx * 0.04f, footX + hPx * 0.16f, footY + hPx * 0.04f, p)
+                p.color = if (hIdx == 0) Color.rgb(34, 48, 68) else Color.rgb(226, 218, 204)
+                canvas.drawRoundRect(footX - hPx * 0.10f, headY + hPx * 0.22f, footX + hPx * 0.10f, footY, hPx * 0.06f, hPx * 0.06f, p)
+                p.color = Color.rgb(184, 134, 102)
+                canvas.drawCircle(headX, headY + hPx * 0.10f, hPx * 0.09f, p)
             }
         }
 
@@ -677,16 +790,26 @@ object LumionSceneRenderer {
             }
         }
 
+        // Subtle Filmic Edge Vignette for D5 / Lumion Cinema Look
+        p.shader = RadialGradient(
+            width * 0.5f, height * 0.48f, max(width, height) * 0.72f,
+            intArrayOf(Color.TRANSPARENT, Color.argb(58, 6, 10, 18)),
+            floatArrayOf(0.58f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, width, height, p)
+        p.shader = null
+
         // 7. Architectural Cinema Watermark HUD
         if (showWatermark) {
             val badgeH = max(38f, height * 0.115f)
-            p.color = Color.argb(170, 9, 17, 30)
+            p.color = Color.argb(176, 9, 17, 30)
             canvas.drawRect(0f, height - badgeH, width, height, p)
 
             s.titlePaint.textSize = max(13.5f, height * 0.035f)
             s.subPaint.textSize = max(10.5f, height * 0.025f)
             canvas.drawText(
-                "${spec.projectName} • ${spec.floors} Lt (${spec.totalAreaSqm.toInt()} m²)",
+                "${spec.projectName} • ${spec.floors} Lt (${spec.totalAreaSqm.toInt()} m²) [${renderEngine.badgeText}]",
                 18f,
                 height - badgeH * 0.50f,
                 s.titlePaint
